@@ -1,0 +1,9 @@
+11-27 17:37:06.468 21513 21602 D AsrSubtitleWorker: pcm bytes=352000, durationMs=11000, uri=/data/data/com.vidlingo.app/files/JFK.wav
+11-27 17:37:06.515 21513 21602 D AsrSubtitleWorker: asr chunks=1
+11-27 17:37:07.962 21513 21539 D WhisperJni: model=/data/user/0/com.vidlingo.app/files/asr_models/ggml-tiny.bin ctx=0x7f775e041310 samples=176000
+11-27 17:37:16.137 21513 21539 D WhisperJni: whisper_full code=0
+11-27 17:37:16.137 21513 21539 D WhisperJni: segments=1
+11-27 17:37:16.199 21513 21539 D AsrSubtitleWorker: asr chunk 0 localSegments=1
+11-27 17:37:16.209 21513 21539 D AsrSubtitleWorker: asr total segments=1
+11-27 17:37:16.251 21513 21603 D AsrSubtitleWorker: asr cues written=1
+11-27 17:37:16.264 21513 21598 I WM-WorkerWrapper: Worker result SUCCESS for Work [ id=27d5233f-cc86-4407-9a66-e227191efbda, tags={ com.vidlingo.feature.asr.AsrSubtitleWorker, asr_jfk1 } ]

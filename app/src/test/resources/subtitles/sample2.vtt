@@ -1,0 +1,17 @@
+WEBVTT
+
+STYLE
+::cue {
+  color: yellow;
+}
+
+REGION
+id:fred
+width:40%
+
+00:01:00.000 --> 00:01:02.500 line:0 position:50%
+第一行中文
+Second line English
+
+00:01:03.000 --> 00:01:04.000
+Hello 北京

@@ -1,0 +1,15 @@
+# 复制为 local.properties 后按本机环境修改。local.properties 已被 .gitignore 排除，绝不提交。
+# 环境变量优先级更高：SIGNING_STORE_FILE / SIGNING_STORE_PASSWORD / SIGNING_KEY_ALIAS / SIGNING_KEY_PASSWORD
+# 也可用单一 SIGNING_PASSWORD 同时覆盖 store/key 密码。
+
+# Android SDK 路径（Windows 示例：sdk.dir=C\:\\Users\\you\\AppData\\Local\\Android\\Sdk）
+sdk.dir=/path/to/Android/Sdk
+
+# Release 签名材料（路径相对项目根目录；不要使用仓库内真实密钥）
+signing.storeFile=app/your-release.jks
+signing.storePassword=CHANGE_ME_STORE_PASSWORD
+signing.keyAlias=CHANGE_ME_KEY_ALIAS
+signing.keyPassword=CHANGE_ME_KEY_PASSWORD
+
+# 若 store/key 密码相同，也可以只填这一项（会被上面两项覆盖）
+# signing.password=CHANGE_ME_SHARED_PASSWORD

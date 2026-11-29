@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 蕨类主茎 -->
+    <path
+        android:pathData="M52,88 C52,66 56,44 65,22"
+        android:strokeColor="#6B8E23"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent" />
+    <!-- 左侧羽片 -->
+    <path
+        android:pathData="M54,74 C43,74 36,68 33,58 C45,58 52,64 54,74 Z"
+        android:fillColor="#6B8E23"
+        android:fillAlpha="0.88" />
+    <path
+        android:pathData="M56,62 C46,61 40,55 38,46 C49,47 55,53 56,62 Z"
+        android:fillColor="#6B8E23"
+        android:fillAlpha="0.82" />
+    <path
+        android:pathData="M59,50 C50,48 45,42 44,34 C54,36 59,42 59,50 Z"
+        android:fillColor="#6B8E23"
+        android:fillAlpha="0.76" />
+    <!-- 右侧羽片 -->
+    <path
+        android:pathData="M53,80 C62,83 70,80 75,73 C65,69 57,72 53,80 Z"
+        android:fillColor="#8FBC8F"
+        android:fillAlpha="0.92" />
+    <path
+        android:pathData="M55,68 C64,70 72,66 76,58 C66,55 58,59 55,68 Z"
+        android:fillColor="#8FBC8F"
+        android:fillAlpha="0.86" />
+    <path
+        android:pathData="M58,56 C67,57 74,52 77,45 C68,42 61,47 58,56 Z"
+        android:fillColor="#8FBC8F"
+        android:fillAlpha="0.80" />
+    <path
+        android:pathData="M62,43 C70,43 76,38 78,32 C70,30 64,35 62,43 Z"
+        android:fillColor="#8FBC8F"
+        android:fillAlpha="0.72" />
+</vector>

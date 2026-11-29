@@ -1,0 +1,103 @@
+package com.vidlingo.feature.player
+
+import com.vidlingo.feature.subtitle.MaskMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** v3.5：播放器两级菜单结构单测——一级清爽、低频项沉入「高级设置」。 */
+class PlayerMenuCatalogTest {
+
+    @Test
+    fun `一级菜单恰好六个高频入口`() {
+        val root = PlayerMenuCatalog.entries(PlayerMenuPage.ROOT)
+        assertEquals(
+            listOf("倍速", "遮挡", "循环", "字幕", "听写", "分析"),
+            root.map { it.label },
+        )
+        assertTrue(root.all { it.group == null })
+    }
+
+    @Test
+    fun `一级菜单不直接放低频辅助功能`() {
+        val forbidden = setOf(
+            PlayerMoreAction.TOGGLE_AUTO_SCROLL,
+            PlayerMoreAction.SCRIPT,
+            PlayerMoreAction.IMPORT_SUBTITLE,
+            PlayerMoreAction.GENERATE_SUBTITLE,
+            PlayerMoreAction.HARD_CUE,
+            PlayerMoreAction.HARD_OCR,
+        )
+        val root = PlayerMenuCatalog.entries(PlayerMenuPage.ROOT)
+        assertTrue(root.none { it.action in forbidden })
+        // 一级除了「听写」是直控动作，其余均进入二级页。
+        assertEquals(listOf(PlayerMoreAction.DICTATION), root.mapNotNull { it.action })
+    }
+
+    @Test
+    fun `自动滚动和自动分段收进高级设置分组`() {
+        val subtitle = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE)
+        val advanced = subtitle.filter { it.group == PlayerMenuCatalog.ADVANCED_GROUP }
+        assertTrue(advanced.map { it.label }.containsAll(listOf("自动滚动", "自动分段", "编辑字幕")))
+        assertTrue(
+            advanced.mapNotNull { it.action }.containsAll(
+                listOf(
+                    PlayerMoreAction.TOGGLE_AUTO_SCROLL,
+                    PlayerMoreAction.SCRIPT,
+                    PlayerMoreAction.IMPORT_SUBTITLE,
+                    PlayerMoreAction.GENERATE_SUBTITLE,
+                    PlayerMoreAction.HARD_CUE,
+                    PlayerMoreAction.HARD_OCR,
+                ),
+            ),
+        )
+        // 分组项必须在普通项之后，视觉上先高频后低频。
+        val firstAdvanced = subtitle.indexOfFirst { it.group == PlayerMenuCatalog.ADVANCED_GROUP }
+        assertTrue(firstAdvanced > 0)
+        assertFalse(subtitle.subList(0, firstAdvanced).any { it.group != null })
+    }
+
+    @Test
+    fun `倍速与遮挡二级页列出全部档位并标记当前值`() {
+        val speeds = PlayerMenuCatalog.entries(PlayerMenuPage.SPEED, currentSpeed = 1.25f)
+        assertEquals(PlayerMenuSpeeds.size, speeds.size)
+        assertEquals(1, speeds.count { it.checked })
+        assertEquals("1.25", speeds.first { it.checked }.value)
+
+        val masks = PlayerMenuCatalog.entries(PlayerMenuPage.MASK, currentMask = MaskMode.HIDE_ZH)
+        assertEquals(MaskMode.entries.size, masks.size)
+        assertEquals(1, masks.count { it.checked })
+        assertEquals("隐藏中文", masks.first { it.checked }.label)
+    }
+
+    @Test
+    fun `已有框选时高级设置提供重新框选与清除框选`() {
+        val without = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE)
+        assertTrue(without.any { it.label == "① 框选画面字幕区域" })
+        assertTrue(without.none { it.label == "清除框选" })
+
+        val withBox = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE, hasBbox = true)
+        val labels = withBox.map { it.label }
+        assertTrue("重新框选" in labels)
+        assertTrue("清除框选" in labels)
+        assertEquals(
+            PlayerMoreAction.CLEAR_BBOX,
+            withBox.first { it.label == "清除框选" }.action,
+        )
+    }
+
+    @Test
+    fun `听写入口明确提示错词流向生词本`() {
+        val dictation = PlayerMenuCatalog.entries(PlayerMenuPage.ROOT).first { it.label == "听写" }
+        assertEquals("错词 → 生词本", dictation.hint)
+    }
+
+    @Test
+    fun `标题与档位文案稳定`() {
+        assertEquals("播放工具", PlayerMenuCatalog.title(PlayerMenuPage.ROOT))
+        assertEquals("高级设置", PlayerMenuCatalog.ADVANCED_GROUP)
+        assertEquals("1x", PlayerMenuCatalog.speedLabel(1f))
+        assertEquals("1.5x", PlayerMenuCatalog.speedLabel(1.5f))
+    }
+}

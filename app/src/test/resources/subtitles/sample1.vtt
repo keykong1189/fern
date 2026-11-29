@@ -1,0 +1,13 @@
+WEBVTT
+Kind: captions
+Language: en
+
+NOTE this is a comment
+with two lines
+
+1
+00:00:01.000 --> 00:00:03.000
+<c.yellow>你好</c> <v Speaker>Hello</v>
+
+00:00:04.000 --> 00:00:06.000
+{yellow}欢迎{/yellow} Welcome

@@ -1,0 +1,37 @@
+# 本地配置与私密密钥（绝不提交）
+/local.properties
+local.properties.*
+!/local.properties.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+secrets.properties
+.env
+.env.*
+
+# IDE / 本地工具数据
+.idea/
+*.iml
+.DS_Store
+.externalNativeBuild/
+.cxx/
+.analysis/
+.workbuddy/
+
+# 构建产物与二进制模型
+build/
+**/build/
+.gradle/
+captures/
+*.apk
+*.aab
+*.bin
+*.gguf
+*.tflite
+*.log
+*.hprof

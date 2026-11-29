@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅 debug 构建允许连本机 mock LLM 服务，release 不受影响 -->
+    <application android:usesCleartextTraffic="true">
+        <receiver
+            android:name="com.vidlingo.app.debug.DebugConfigReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.vidlingo.app.debug.DebugAsrReceiver"
+            android:exported="true" />
+        <receiver
+            android:name="com.vidlingo.app.debug.DebugGardenReceiver"
+            android:exported="true" />
+        <receiver
+            android:name="com.vidlingo.app.debug.DebugPlayerSeedReceiver"
+            android:exported="true" />
+        <!-- v1.3 静态 UI 预览入口，仅 debug；不进 release 包 -->
+        <activity
+            android:name="com.vidlingo.app.debug.v13.V13GalleryActivity"
+            android:exported="true" />
+        <!-- v1.4 静态 UI 预览入口，仅 debug；不进 release 包 -->
+        <activity
+            android:name="com.vidlingo.app.debug.v14.V14GalleryActivity"
+            android:exported="true" />
+        <!-- v2.0 真实播放页双布局验收入口，仅 debug；不进 release 包 -->
+        <activity
+            android:name="com.vidlingo.app.debug.v20.V20PlayerGallery"
+            android:exported="true" />
+        <!-- v1.9 播放页重构静态预览入口，仅 debug；不进 release 包 -->
+        <activity
+            android:name="com.vidlingo.app.debug.v19.V19GalleryActivity"
+            android:exported="true" />
+    </application>
+</manifest>
