@@ -6,7 +6,7 @@
 - 合入下方 v3.5.6-hotfix 全部修复；286/286 JVM 单测通过、0 失败。
 - 签名沿用 `app/fern-release.jks`（alias `fern`，证书 CN=Fern，SHA-256 `4307eae0fd712d6f...130435`），与 v3.5.6 为同一证书；材料只写本地 `local.properties`（已 gitignore）。
 - 交付：`deliverables/v3.5.7/Fern-v3.5.7-release-signed.apk`（27,650,245 字节；v2 签名有效；SHA-256 `b6f26ca600f7c91d464b09dc289bc21b75c087fb60b715c1b08a056979d20be2`）。验收图 6 张同目录。
-- GitHub：`main` 分支提交推送，提交号见仓库日志。
+- GitHub：`main` 分支提交 `810dfe9` 已推送（`https://github.com/keykong1189/fern.git`）。
 
 ## 🔧 v3.5.6-hotfix（2026-11-29，用户反馈补丁，封版后唯一例外）
 
