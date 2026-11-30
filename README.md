@@ -4,9 +4,9 @@
 
 > 显示名 Fern，包名仍为 `com.vidlingo.app`。当前版本 v3.5.7 / versionCode 30。
 
-## 核心卖点
+## 核心说明
 
-| 卖点 | 说明 |
+| 说明 |
 | --- | --- |
 | 纯本地 | 视频、字幕、学习数据默认只留在设备本地；文件访问使用 SAF `content://` URI。LLM 与 WebDAV 均为用户主动配置的可选项。 |
 | FSRS 复习 | FSRS-4.5 官方 17 权重，掌握判定 `REVIEW && reps>=3 && stability>=7d`；SM-2 迁移工具内置。 |
