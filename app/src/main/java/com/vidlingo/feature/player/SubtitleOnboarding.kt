@@ -26,7 +26,9 @@ object SubtitleOnboardingPolicy {
 @Composable
 fun SubtitleOnboarding(
     hasBbox: Boolean,
+    autoBboxRunning: Boolean = false,
     onFrameSelect: () -> Unit,
+    onAutoDetect: () -> Unit,
     onOcr: () -> Unit,
     onAsr: () -> Unit,
     onImport: () -> Unit,
@@ -45,14 +47,17 @@ fun SubtitleOnboarding(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(onClick = if (hasBbox) onOcr else onFrameSelect, modifier = Modifier.fillMaxWidth()) {
-            Text(if (hasBbox) "识别画面字幕（已框选）" else "① 框选画面字幕区域")
+        Button(onClick = onAutoDetect, enabled = !autoBboxRunning, modifier = Modifier.fillMaxWidth()) {
+            Text(if (autoBboxRunning) "正在自动识别字幕位置…" else "① 自动识别字幕位置（推荐）")
+        }
+        OutlinedButton(onClick = if (hasBbox) onOcr else onFrameSelect, modifier = Modifier.fillMaxWidth()) {
+            Text(if (hasBbox) "识别画面字幕（已框选）" else "② 手动框选字幕区域")
         }
         OutlinedButton(onClick = onAsr, modifier = Modifier.fillMaxWidth()) {
-            Text("② 生成语音字幕（本机 ASR）")
+            Text("③ 生成语音字幕（本机 ASR）")
         }
         OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-            Text("③ 导入 SRT / VTT 字幕")
+            Text("④ 导入 SRT / VTT 字幕")
         }
     }
 }
@@ -63,6 +68,7 @@ private fun SubtitleOnboardingPreview() = VidLingoTheme {
     SubtitleOnboarding(
         hasBbox = false,
         onFrameSelect = {},
+        onAutoDetect = {},
         onOcr = {},
         onAsr = {},
         onImport = {},

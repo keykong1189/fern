@@ -14,6 +14,9 @@
         <receiver
             android:name="com.vidlingo.app.debug.DebugPlayerSeedReceiver"
             android:exported="true" />
+        <receiver
+            android:name="com.vidlingo.app.debug.DebugHardOcrReceiver"
+            android:exported="true" />
         <!-- v1.3 静态 UI 预览入口，仅 debug；不进 release 包 -->
         <activity
             android:name="com.vidlingo.app.debug.v13.V13GalleryActivity"

@@ -115,4 +115,22 @@ class VideoBoxProjectorTest {
         assertEquals(300f, back.right, 0.01f)
         assertEquals(300f, back.bottom, 0.01f)
     }
+
+    @Test
+    fun `fit unproject round trips within letterboxed full frame`() {
+        val box = VideoBoxProjector.unprojectBox(
+            x1 = 0f, y1 = 250f, x2 = 900f, y2 = 650f,
+            videoWidth = 1600, videoHeight = 900,
+            containerWidth = 900, containerHeight = 900,
+            fill = VideoFill.Fit,
+        )!!
+        val back = VideoBoxProjector.projectBox(
+            box = box, videoWidth = 1600, videoHeight = 900,
+            containerWidth = 900, containerHeight = 900, fill = VideoFill.Fit,
+        )!!
+        assertEquals(0f, back.left, 0.01f)
+        assertEquals(250f, back.top, 0.01f)
+        assertEquals(900f, back.right, 0.01f)
+        assertEquals(650f, back.bottom, 0.01f)
+    }
 }

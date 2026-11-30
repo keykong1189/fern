@@ -46,14 +46,44 @@ class AsrModelManager @Inject constructor(
 
     private fun internalModelPath(model: AsrModel): File = File(File(context.filesDir, "asr_models"), model.fileName)
 
-    fun isDownloaded(model: AsrModel): Boolean = listOf(modelPath(model), internalModelPath(model))
-        .any { it.exists() && it.length() > 0L }
+    /**
+     * DownloadManager 会先把目标文件创建出来再写入，单看文件存在会把「下载中」误报成「已下载」。
+     * 必须结合任务状态：只有 SUCCESS（或没有下载任务时的预置文件）才算可用。
+     */
+    fun isDownloaded(model: AsrModel): Boolean {
+        val status = when (downloadStatus(model)) {
+            DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED ->
+                AsrDownloadStatus.ACTIVE
+            DownloadManager.STATUS_SUCCESSFUL -> AsrDownloadStatus.SUCCESS
+            DownloadManager.STATUS_FAILED -> AsrDownloadStatus.FAILED
+            else -> AsrDownloadStatus.NONE
+        }
+        return AsrDownloadAvailability.isDownloaded(
+            status = status,
+            externalReady = modelPath(model).let { it.exists() && it.length() > 0L },
+            internalReady = internalModelPath(model).let { it.exists() && it.length() > 0L },
+        )
+    }
 
     /** 下载走外部 files；自动化验收可把模型预置到内部 files，两者都能加载。 */
     fun resolveModelPath(model: AsrModel): File {
         val external = modelPath(model)
-        if (external.exists() && external.length() > 0L) return external
+        if (isDownloaded(model) && external.exists() && external.length() > 0L) return external
         return internalModelPath(model)
+    }
+
+    private fun downloadStatus(model: AsrModel): Int? {
+        val cursor = downloadManager.query(DownloadManager.Query()) ?: return null
+        cursor.use { c ->
+            val titleIndex = c.getColumnIndex(DownloadManager.COLUMN_TITLE)
+            val statusIndex = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            if (titleIndex < 0 || statusIndex < 0) return null
+            while (c.moveToNext()) {
+                if (c.getString(titleIndex) != model.fileName) continue
+                return c.getInt(statusIndex)
+            }
+        }
+        return null
     }
 
     fun requestDownload(model: AsrModel): Long {

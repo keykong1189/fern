@@ -100,4 +100,18 @@ class PlayerMenuCatalogTest {
         assertEquals("1x", PlayerMenuCatalog.speedLabel(1f))
         assertEquals("1.5x", PlayerMenuCatalog.speedLabel(1.5f))
     }
+
+    @Test
+    fun `硬字幕遮挡框默认关闭且可在高级设置切换`() {
+        val hidden = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE, hasHardCues = true)
+            .first { it.action == PlayerMoreAction.TOGGLE_HARD_MASK }
+        assertEquals("显示硬字幕遮挡框", hidden.label)
+        assertEquals(false, hidden.checked)
+
+        val shown = PlayerMenuCatalog.entries(
+            PlayerMenuPage.SUBTITLE, hasHardCues = true, hardMaskVisible = true,
+        ).first { it.action == PlayerMoreAction.TOGGLE_HARD_MASK }
+        assertEquals("隐藏硬字幕遮挡框", shown.label)
+        assertEquals(true, shown.checked)
+    }
 }

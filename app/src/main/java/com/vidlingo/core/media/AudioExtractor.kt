@@ -21,6 +21,15 @@ interface AudioExtractor {
         endMs: Long,
         sampleRateHz: Int,
     ): ByteArray?
+
+    /** 带解码进度的变体；默认回退到旧接口，便于测试 fake。 */
+    suspend fun extractPcmWithProgress(
+        videoUri: String,
+        startMs: Long,
+        endMs: Long,
+        sampleRateHz: Int,
+        onProgress: suspend (Float) -> Unit,
+    ): ByteArray? = extractPcm(videoUri, startMs, endMs, sampleRateHz)
 }
 
 /** MediaExtractor + MediaCodec 解码为 PCM16；需要目标采样率时做线性重采样。 */
@@ -33,6 +42,14 @@ class MediaCodecAudioExtractor @Inject constructor(
         startMs: Long,
         endMs: Long,
         sampleRateHz: Int,
+    ): ByteArray? = extractPcmWithProgress(videoUri, startMs, endMs, sampleRateHz) {}
+
+    override suspend fun extractPcmWithProgress(
+        videoUri: String,
+        startMs: Long,
+        endMs: Long,
+        sampleRateHz: Int,
+        onProgress: suspend (Float) -> Unit,
     ): ByteArray? = withContext(dispatchers.io) {
         if (!FramePolicy.uriLooksUsable(videoUri) || sampleRateHz <= 0) return@withContext null
         val expectedSamples = PcmRange.plannedSampleCount(startMs, endMs, sampleRateHz)
@@ -66,6 +83,9 @@ class MediaCodecAudioExtractor @Inject constructor(
             val output = ByteArrayOutputStream()
             val info = MediaCodec.BufferInfo()
             val timeoutUs = 10_000L
+            val spanUs = (endUs - startUs).coerceAtLeast(1L)
+            var lastReportedUs = startUs
+            onProgress(0f)
 
             loop@ while (true) {
                 val inputIndex = decoder.dequeueInputBuffer(timeoutUs)
@@ -99,6 +119,12 @@ class MediaCodecAudioExtractor @Inject constructor(
                                 val bytes = ByteArray(info.size)
                                 buffer.get(bytes)
                                 output.write(bytes)
+                                if (info.presentationTimeUs - lastReportedUs >= 250_000L) {
+                                    onProgress(
+                                        ((info.presentationTimeUs - startUs).toFloat() / spanUs).coerceIn(0f, 1f),
+                                    )
+                                    lastReportedUs = info.presentationTimeUs
+                                }
                             }
                             val reachedEnd = info.presentationTimeUs >= endUs ||
                                 (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -118,6 +144,7 @@ class MediaCodecAudioExtractor @Inject constructor(
             }
             val resampled = PcmResampler.resample(pcm, sourceRate, sampleRateHz)
             val trimmed = if (resampled.size > expectedSamples) resampled.copyOf(expectedSamples) else resampled
+            onProgress(1f)
             ByteBuffer.allocate(trimmed.size * 2).order(ByteOrder.LITTLE_ENDIAN).let { buffer ->
                 trimmed.forEach { buffer.putShort(it) }
                 buffer.array()

@@ -38,4 +38,13 @@ class SubtitleMasksTest {
         assertFalse(SubtitleMasks.revealActive(11_001, 8_000))
         assertFalse(SubtitleMasks.revealActive(8_000, 0))
     }
+
+    @Test
+    fun `blur modes affect only their own language and cloze is not blurred`() {
+        assertTrue(SubtitleMasks.blurredZh(MaskMode.BLUR_ZH, false))
+        assertFalse(SubtitleMasks.blurredEn(MaskMode.BLUR_ZH, false))
+        assertTrue(SubtitleMasks.blurredEn(MaskMode.BLUR_EN, false))
+        assertFalse(SubtitleMasks.blurredZh(MaskMode.BLUR_EN, false))
+        assertFalse(SubtitleMasks.blurred(MaskMode.CLOZE, false))
+    }
 }

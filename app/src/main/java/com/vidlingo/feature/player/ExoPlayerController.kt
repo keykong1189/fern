@@ -24,7 +24,11 @@ class ExoPlayerController @Inject constructor(
     /** ViewModel 创建带业务监听的 player 后交给控制器持有，UI 状态不再直接保存实例。 */
     fun attach(player: ExoPlayer) {
         if (instance === player) return
-        instance?.release()
+        // 旧实例先 stop 再 release，避免切换视频时残留音频。
+        instance?.let { old ->
+            old.stop()
+            old.release()
+        }
         instance = player
     }
 
@@ -71,7 +75,11 @@ class ExoPlayerController @Inject constructor(
     }
 
     override fun release() {
-        instance?.release()
+        instance?.let { player ->
+            // release() 本身会停，但显式 stop 保证「返回首页即静音」不依赖解码器释放时机。
+            player.stop()
+            player.release()
+        }
         instance = null
     }
 }

@@ -1,5 +1,46 @@
 # VidLingo TODO — 已结项归档
 
+## 📦 v3.5.7 正式版（2026-11-30）
+
+- versionCode=30 / versionName=3.5.7；Room DB 11 不变；release 仅 arm64-v8a，R8 + shrinkResources。
+- 合入下方 v3.5.6-hotfix 全部修复；286/286 JVM 单测通过、0 失败。
+- 签名沿用 `app/fern-release.jks`（alias `fern`，证书 CN=Fern，SHA-256 `4307eae0fd712d6f...130435`），与 v3.5.6 为同一证书；材料只写本地 `local.properties`（已 gitignore）。
+- 交付：`deliverables/v3.5.7/Fern-v3.5.7-release-signed.apk`（27,650,245 字节；v2 签名有效；SHA-256 `b6f26ca600f7c91d464b09dc289bc21b75c087fb60b715c1b08a056979d20be2`）。验收图 6 张同目录。
+- GitHub：`main` 分支提交推送，提交号见仓库日志。
+
+## 🔧 v3.5.6-hotfix（2026-11-29，用户反馈补丁，封版后唯一例外）
+
+- 退出播放页 / 返回首页 / 跳转复习 / 删除当前视频：立即解绑 PlayerView、停播并释放 ExoPlayer；进入后台暂停并记位置，回前台按需恢复。Activity 作用域 PlayerViewModel 不再留下后台播放。
+- 硬字幕 OCR：绿色框是已识别硬字幕的遮挡区域；结果写入 `hard_cues`，字幕列表新增「硬字幕 OCR」切换可查看，无软字幕时气泡用 OCR 文本兜底。OCR 完成后默认不画绿色框，需要遮挡原画面时在「⋮ → 字幕 → 高级设置 → 显示硬字幕遮挡框」开启。
+- 硬字幕识别不完整：OCR 取样框扩为以原框为中心的宽横条（至少 90% 画幅宽、上下各扩 60% 高度）；拉丁/中文 OCR 结果合并去重并按阅读顺序拼接，避免双语字幕只取其中一种；合并间隔与时长按抽帧步长动态计算；>2 小时视频降到 4s 抽帧，仍覆盖全片。
+- ASR 进度卡在 12%：Whisper 模型 context 原来每个 30s 分块都重新加载/释放；改为一次加载、全分块复用会话，进度显示「语音识别 i/n」。
+- ASR 生成不要求视频播放，WorkManager 后台执行；关闭对话框后画面上继续显示通用进度条并可取消。
+- 无软字幕时「遮挡字幕」跳过无效模式（如只有英文时不再先切到隐藏中文），点击即有可见反馈。
+- 播放器竖向手势改为上滑增大、下滑减小（音量与亮度一致）。
+- 框选硬字幕时临时切 Fit 显示整帧，松手按实际 Fill 反投影；解决 Crop 裁切导致字幕下半部分框不到。
+- 长视频硬字幕 OCR：>10min 1fps、>30min 0.5fps；1 小时视频覆盖全片且抽帧减半，不再只识别前 30 分钟。
+- ASR：Whisper 语言改自动检测，不再强制英文；全部分块异常按失败上报，不再误报「未识别到语音」。
+- 模型下载中误报「已下载」：`AsrModelManager.isDownloaded` 改为结合 DownloadManager 任务状态判断，下载中/暂停/失败均不算已下载。
+- 先硬字幕再删字幕后 ASR 自动取消：`AsrWorkSelectionPolicy` 按阶段优先级选 Work，避免旧 CANCELLED 记录盖掉新排队任务。
+- 硬字幕台词识别条数偏少（根因）：`FrameExtractor` 用 `OPTION_CLOSEST_SYNC` 只取最近关键帧。re.mp4 的 I 帧间隔 10.67s，500ms 抽帧反复拿到同一帧 → 92s 视频只识别出 9 句（实际约 22 句）。改 `OPTION_CLOSEST` 解码到精确时间点，并复用 retriever 避免每帧 setDataSource。
+- 硬字幕列表仍出现同一句多条（用户 11-30 长截图）：`HardCueMerger` 原字符编辑距离 0.80 对长句 OCR 漂移过严；改字符 + token 双相似度、阈值 0.68，并从重复样本中选与多数相近且长度接近中位数的文本，避免把乱码拼进字幕。旧数据展示前由 `HardCueDisplay.dedupe()` 再合并，无需重跑 OCR。
+- 首次 ASR 点取消后无法再用语音识别：`CANCELLED` 被当成终态，对话框只给「识别画面字幕」。改为可重试状态，确认按钮显示「重新生成」，状态文案提示可重试；进度条浮层隐藏。
+- ASR 提速：Whisper native 在 debug 包也启用 `-O3`（此前 debug 走 -O0，比 release 慢数倍）；线程数由固定 4 改为按核心数最多 8；纯静音分块先做 RMS/峰值检测再跳过 Whisper。
+- 语音识别停在「解码音频 0%」：`AudioExtractor.extractPcmWithProgress()` 每 250ms 上报解码比例，Worker 把 0–5% 分配给解码、5–50% 语音识别、50–100% 翻译。
+- 中文字幕遮挡无效 / 挖空英文被模糊：`MixedSubtitleSplitter` 把硬字幕 OCR 的中英混排拆成 `zh`/`en`；底栏遮挡菜单补齐「隐藏中文 / 模糊中文 / 挖空练习」；`BLUR_ZH` 只模糊中文，`CLOZE` 不再模糊整行。字幕气泡中英分行显示。首轮截图仍混排的根因：`VideoPlayerScreen.visibleCue` 的硬字幕兜底直接 `Cue("", hc.text, hc.text)` 把 raw 塞进 en，绕过了拆分。
+- 拖动进度条时画面跟随：`beginScrub/scrubTo/endScrub` 分段同步 ExoPlayer，拖动期间暂停 tick 回写，避免旧位置弹回。
+- 硬字幕自动定位：多帧全画面 OCR → 底部文字行并集 bbox → 保存后直接开始 OCR；引导页与「⋮」高级设置均可触发。过程中画面顶部常驻「正在自动识别字幕位置…」且按钮禁用；成功后 Toast「已自动定位字幕区域，正在识别画面字幕」，随后由 OCR 进度接续提示。
+- 自动定位失败根因（模拟器 re.mp4）：媒体库 `durationMs=0`（导入元数据缺失）导致 locator 直接返回 null。新增 `AutoBboxDurationPolicy.resolve()`，用播放器已解析时长兜底；实测 bbox `x=0.02, y=0.421, w=0.96, h=0.166`，成功进入 OCR。
+- 双语分行兜底根因修复（用户 11-30 六图）：新增 `HardCueDisplay.cueAt()` 统一按时间取已拆分的 Cue；`VideoPlayerScreen.visibleCue` 不再绕过 `MixedSubtitleSplitter`。气泡现为英文行 + 中文行；「隐藏中文」只留英文行，中文遮挡/挖空对硬字幕生效。
+
+验收清单：
+- [x] `./gradlew :app:testDebugUnitTest :app:assembleDebug -PincludeEmulatorAbi=true --no-daemon` 成功，286/286 单测通过。
+- [x] 新增/更新单测：播放生命周期 5、手势方向 2、遮挡轮转 2、硬字幕展示 3、OCR 抽帧 4、OCR 取样扩展 3、OCR 行合并 2、OCR 合并步长 1、OCR 模糊合并 5、Fit 反投影 1、遮挡框菜单 1、ASR 语言 1、ASR 进度映射 4、ASR 任务条映射 3、ASR 取消重试、ASR 下载可用性、ASR Work 选择、ASR 线程策略 1、静音跳过 2、中英拆分、遮挡 blur 分离、自动 bbox 策略、时长兜底 3。
+- [x] 模拟器实测 re.mp4：CLOSEST_SYNC 只识别 9 句（I 帧间隔 10.67s）；换 OPTION_CLOSEST 后识别 140 条（抽帧回到真实时间点）。重复长句合并、取消重试、提速策略由单测覆盖。
+- [x] 模拟器验收自动定位提示：`deliverables/v3.5.6-hotfix/auto_hint_verify/auto_fix3_01.png` / `_06.png` 顶部常驻提示 + 禁用按钮；`_07.png` 成功 Toast；`_10.png` 起 OCR 进度接续。自动 bbox 日志 `samples=2 -> x=0.02, y=0.421, w=0.96, h=0.166`。
+- [x] 模拟器验收双语分行：`deliverables/v3.5.6-hotfix/auto_hint_verify/paused_at_25.png` 气泡英文行 + 中文行独立显示；`bilingual_hide_zh.png` 选「隐藏中文」后只剩英文行，中文遮挡生效。
+- [ ] 真机：ASR 提速倍数、长视频 OCR 进度与取消、自动 bbox 对不同字幕位置的覆盖率。
+
 ## ✅ 项目正式封版（2026-11-29）
 
 **Fern 项目已正式结项，代码冻结，停止新增功能与改动代码。最终版本 v3.5.6（versionCode 29 / versionName 3.5.6），Room DB 11 不变。**

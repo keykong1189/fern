@@ -30,7 +30,9 @@ target_include_directories(vidlingo_whisper PRIVATE
 )
 target_link_libraries(vidlingo_whisper ${LOG_LIB} android ggml)
 
+# Whisper 是 CPU 瓶颈：debug 包也必须 -O3，否则本机识别会比 release 慢数倍。
+target_compile_options(vidlingo_whisper PRIVATE -O3 -ffunction-sections -fdata-sections)
 if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_options(vidlingo_whisper PRIVATE -O3 -fvisibility=hidden -ffunction-sections -fdata-sections)
+    target_compile_options(vidlingo_whisper PRIVATE -fvisibility=hidden)
     target_link_options(vidlingo_whisper PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 endif()

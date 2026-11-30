@@ -20,6 +20,12 @@ object AsrProgressMapper {
             AsrProgress(100, "未识别到语音，请用「识别画面字幕」", false, done = true, cueCount = 0)
         }
         AsrPhase.FAILED -> AsrProgress(100, "生成失败，请重试", false, done = true, failed = true)
-        AsrPhase.CANCELLED -> AsrProgress(100, "已取消", false, done = true)
+        AsrPhase.CANCELLED -> AsrProgress(
+            100,
+            "已取消，可重新生成",
+            false,
+            done = false,
+            cancelled = true,
+        )
     }
 }

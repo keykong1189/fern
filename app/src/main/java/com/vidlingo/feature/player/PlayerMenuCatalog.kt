@@ -58,6 +58,7 @@ object PlayerMenuCatalog {
         autoScroll: Boolean = true,
         hasBbox: Boolean = false,
         hasHardCues: Boolean = false,
+        hardMaskVisible: Boolean = false,
     ): List<PlayerMenuEntry> = when (page) {
         PlayerMenuPage.ROOT -> listOf(
             PlayerMenuEntry("倍速", page = PlayerMenuPage.SPEED, hint = speedLabel(currentSpeed)),
@@ -127,11 +128,20 @@ object PlayerMenuCatalog {
                     group = ADVANCED_GROUP,
                 ),
             )
+            add(PlayerMenuEntry("自动识别字幕位置", action = PlayerMoreAction.AUTO_HARD_BBOX, group = ADVANCED_GROUP))
             add(PlayerMenuEntry("识别画面硬字幕", action = PlayerMoreAction.HARD_OCR, group = ADVANCED_GROUP))
             if (hasBbox) {
                 add(PlayerMenuEntry("清除框选", action = PlayerMoreAction.CLEAR_BBOX, group = ADVANCED_GROUP))
             }
             if (hasHardCues) {
+                add(
+                    PlayerMenuEntry(
+                        label = if (hardMaskVisible) "隐藏硬字幕遮挡框" else "显示硬字幕遮挡框",
+                        action = PlayerMoreAction.TOGGLE_HARD_MASK,
+                        checked = hardMaskVisible,
+                        group = ADVANCED_GROUP,
+                    ),
+                )
                 add(PlayerMenuEntry("清除已识别的遮挡字幕", action = PlayerMoreAction.CLEAR_HARD_CUES, group = ADVANCED_GROUP))
             }
             add(PlayerMenuEntry("沉浸全屏", action = PlayerMoreAction.FULLSCREEN, group = ADVANCED_GROUP))

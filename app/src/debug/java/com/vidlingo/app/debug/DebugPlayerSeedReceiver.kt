@@ -16,6 +16,9 @@ import kotlinx.coroutines.launch
 /** 仅 debug：插入一条网络测试视频，便于播放页截图；不进 release。 */
 class DebugPlayerSeedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val uri = intent.getStringExtra("uri")
+        val name = intent.getStringExtra("name") ?: "测试视频.mp4"
+        val id = intent.getStringExtra("id") ?: if (uri == null) "debug_player_seed" else "debug_local_seed"
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
             val db = Room.databaseBuilder(
@@ -36,15 +39,23 @@ class DebugPlayerSeedReceiver : BroadcastReceiver() {
                 Migrations.MIGRATION_10_11,
             )
             .build()
-            db.mediaDao().upsert(
+            val item = if (uri != null) {
                 MediaItem(
-                    id = "debug_player_seed",
+                    id = id,
+                    uri = uri,
+                    displayName = name,
+                    sourceType = MediaSourceType.LOCAL,
+                )
+            } else {
+                MediaItem(
+                    id = id,
                     uri = "http://10.0.2.2:8899/hard_subtitle_demo.mp4",
-                    displayName = "测试视频.mp4",
+                    displayName = name,
                     sourceType = MediaSourceType.NETWORK,
                     videoUrl = "http://10.0.2.2:8899/hard_subtitle_demo.mp4",
-                ),
-            )
+                )
+            }
+            db.mediaDao().upsert(item)
             db.close()
         }
     }

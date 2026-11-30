@@ -42,27 +42,70 @@ class AsrSubtitleWorker(
             val durationMs = media.durationMs.takeIf { it > 0 } ?: DEFAULT_DURATION_MS
             setProgress(progress(0, "解码音频"))
 
-            val pcm = ep.audioExtractor().extractPcm(media.uri, 0L, durationMs, SAMPLE_RATE_HZ)
-                ?: return@withContext Result.failure()
+            val pcm = ep.audioExtractor().extractPcmWithProgress(
+                media.uri,
+                0L,
+                durationMs,
+                SAMPLE_RATE_HZ,
+            ) { fraction ->
+                val decodePercent = (fraction * 5).toInt().coerceIn(0, 5)
+                setProgress(progress(decodePercent, "解码音频 ${(fraction * 100).toInt()}%"))
+            } ?: return@withContext Result.failure()
             Log.d(TAG, "pcm bytes=${pcm.size}, durationMs=$durationMs, uri=${media.uri}")
             if (isStopped) return@withContext Result.success()
 
             val chunks = AsrChunker.chunk(pcm, SAMPLE_RATE_HZ, CHUNK_MS)
             Log.d(TAG, "asr chunks=${chunks.size}")
             val segments = mutableListOf<AsrSegment>()
-            chunks.forEachIndexed { index, chunk ->
-                if (isStopped) return@withContext Result.success()
-                val local = runCatching { ep.asrEngine().transcribe(chunk.bytes, "en") }
-                    .getOrDefault(emptyList())
-                local.forEach { segment ->
-                    segments += AsrSegment(
-                        startMs = chunk.offsetMs + segment.startMs,
-                        endMs = (chunk.offsetMs + segment.endMs).coerceAtMost(durationMs),
-                        text = segment.text.trim(),
+            var failedChunks = 0
+            // 关键优化：模型 context 只加载一次，所有 30s 分块复用，避免每块重复 init。
+            val session = runCatching { ep.asrEngine().openSession() }
+                .onFailure { Log.w(TAG, "asr session open failed, fallback to per-chunk", it) }
+                .getOrNull()
+            try {
+                chunks.forEachIndexed { index, chunk ->
+                    if (isStopped) return@withContext Result.success()
+                    // 纯静音块直接跳过 Whisper：长视频里停顿/空白不必占用 CPU。
+                    if (AsrAudioPolicy.shouldSkip(chunk.bytes)) {
+                        Log.d(TAG, "asr chunk $index skipped silent")
+                        setProgress(
+                            progress(
+                                5 + (index + 1) * 45 / chunks.size.coerceAtLeast(1),
+                                "语音识别 ${index + 1}/${chunks.size}（静音跳过）",
+                            ),
+                        )
+                        return@forEachIndexed
+                    }
+                    val local = runCatching {
+                        session?.transcribe(chunk.bytes, AsrLanguagePolicy.WHISPER_LANGUAGE)
+                            ?: ep.asrEngine().transcribe(chunk.bytes, AsrLanguagePolicy.WHISPER_LANGUAGE)
+                    }.onFailure { Log.w(TAG, "asr chunk $index failed", it) }
+                        .getOrElse {
+                            failedChunks++
+                            emptyList()
+                        }
+                    local.forEach { segment ->
+                        segments += AsrSegment(
+                            startMs = chunk.offsetMs + segment.startMs,
+                            endMs = (chunk.offsetMs + segment.endMs).coerceAtMost(durationMs),
+                            text = segment.text.trim(),
+                        )
+                    }
+                    Log.d(TAG, "asr chunk $index localSegments=${local.size}")
+                    setProgress(
+                        progress(
+                            5 + (index + 1) * 45 / chunks.size.coerceAtLeast(1),
+                            "语音识别 ${index + 1}/${chunks.size}",
+                        ),
                     )
                 }
-                Log.d(TAG, "asr chunk $index localSegments=${local.size}")
-                setProgress(progress((index + 1) * 50 / chunks.size.coerceAtLeast(1), "语音识别"))
+            } finally {
+                session?.close()
+            }
+            // 全部 chunk 都抛错时按失败处理，不能伪装成「未识别到语音」误导用户。
+            if (chunks.isNotEmpty() && failedChunks == chunks.size) {
+                setProgress(progress(100, "语音识别失败"))
+                return@withContext Result.failure()
             }
             Log.d(TAG, "asr total segments=${segments.size}")
             // 过滤 Whisper 在音乐/环境音上的幻觉字幕（[Birds] / (crying) 等），

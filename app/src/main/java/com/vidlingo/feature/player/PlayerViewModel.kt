@@ -37,6 +37,7 @@ import com.vidlingo.core.subtitle.SubtitleParser
 import com.vidlingo.feature.analysis.AnalysisRepository
 import com.vidlingo.feature.analysis.AnalysisWorker
 import com.vidlingo.feature.analysis.AnalysisScheduler
+import com.vidlingo.feature.hardsubtitle.HardCueAutoLocator
 import com.vidlingo.feature.hardsubtitle.HardSubtitleScheduler
 import com.vidlingo.feature.hardsubtitle.HardSubtitleWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,6 +62,14 @@ data class HardOcrProgress(
     val isVisible: Boolean get() = phase == com.vidlingo.core.task.TaskPhase.RUNNING
 }
 
+data class AutoBboxProgress(val running: Boolean = false, val message: String? = null)
+
+/** 媒体库 durationMs 可能为 0（导入时元数据缺失），此时用播放器已解析出的时长兜底。 */
+object AutoBboxDurationPolicy {
+    fun resolve(metadataMs: Long, playerMs: Long): Long =
+        maxOf(metadataMs.coerceAtLeast(0L), playerMs.coerceAtLeast(0L))
+}
+
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -73,6 +82,7 @@ class PlayerViewModel @Inject constructor(
     private val densityBucketDao: DensityBucketDao,
     private val hardCueDao: HardCueDao,
     private val hardSubtitleScheduler: HardSubtitleScheduler,
+    private val hardCueAutoLocator: HardCueAutoLocator,
     private val streamingCache: StreamingCache,
     private val networkMonitor: NetworkMonitor,
     private val playerController: ExoPlayerController,
@@ -83,6 +93,20 @@ class PlayerViewModel @Inject constructor(
     private val playerInstance: ExoPlayer?
         get() = playerController.player as? ExoPlayer
     private var currentMediaId: String? = null
+
+    /** v3.5.6-hotfix：播放生命周期统一收敛到这里，避免 Activity 作用域 VM 留下后台播放。 */
+    private val lifecycleTracker = PlaybackLifecycleTracker(object : PlaybackLifecycleActions {
+        override val isPlaying: Boolean get() = playerInstance?.isPlaying == true
+        override fun pause() { playerInstance?.pause() }
+        override fun resume() { playerInstance?.play() }
+        override fun savePosition() { this@PlayerViewModel.savePosition() }
+        override fun stopAndRelease() {
+            currentMediaId = null
+            _isPlaying.value = false
+            _isBuffering.value = false
+            playerController.release()
+        }
+    })
 
     private val _videoSize = MutableStateFlow(Pair(16, 9))
     val videoSize: StateFlow<Pair<Int, Int>> = _videoSize.asStateFlow()
@@ -125,6 +149,9 @@ class PlayerViewModel @Inject constructor(
     private val _hardSubtitleBbox = MutableStateFlow<NormalizedBox?>(null)
     val hardSubtitleBbox: StateFlow<NormalizedBox?> = _hardSubtitleBbox.asStateFlow()
 
+    private val _autoBboxProgress = MutableStateFlow(AutoBboxProgress())
+    val autoBboxProgress: StateFlow<AutoBboxProgress> = _autoBboxProgress.asStateFlow()
+
     private val _hardCues = MutableStateFlow<List<HardCue>>(emptyList())
     val hardCues: StateFlow<List<HardCue>> = _hardCues.asStateFlow()
 
@@ -135,6 +162,9 @@ class PlayerViewModel @Inject constructor(
 
     private val _currentPositionMs = MutableStateFlow(0L)
     val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
+    /** 拖动进度条时暂停 tick 回写，否则旧位置会把预览位置弹回去。 */
+    @Volatile
+    private var scrubbing = false
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -199,6 +229,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun prepare(item: MediaItem, subtitleUri: String?) {
+        lifecycleTracker.onNewPlayback()
         val player = ensurePlayer()
         _playbackError.value = null
         val playbackUri = com.vidlingo.core.media.PlaybackUriResolver.resolve(item).toUri()
@@ -359,6 +390,21 @@ class PlayerViewModel @Inject constructor(
         _currentPositionMs.value = target
     }
 
+    /** 拖动开始：冻结播放器位置回写，并立即 seek 到按下点。 */
+    fun beginScrub(positionMs: Long) {
+        scrubbing = true
+        seekTo(positionMs)
+    }
+
+    /** 拖动中：每帧都同步画面与当前句，暂停 tick 不会把位置弹回。 */
+    fun scrubTo(positionMs: Long) = seekTo(positionMs)
+
+    /** 松手：提交最终位置并恢复位置回写。 */
+    fun endScrub(positionMs: Long) {
+        seekTo(positionMs)
+        scrubbing = false
+    }
+
     /** 从生词本/盲区跳转：seek 到目标位置并开始播放。 */
     fun jumpTo(startMs: Long) {
         val player = ensurePlayer()
@@ -418,6 +464,34 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch(dispatchers.io) { hardCueDao.deleteForMedia(id) }
     }
 
+    /** 自动定位：多帧全画面 OCR → 覆盖全部字幕的框 → 直接开始识别。 */
+    fun autoDetectHardSubtitle(mediaId: String) {
+        viewModelScope.launch(dispatchers.io) {
+            _autoBboxProgress.value = AutoBboxProgress(true, "正在自动识别字幕位置…")
+            val media = mediaRepository.getById(mediaId)
+            if (media == null) {
+                _autoBboxProgress.value = AutoBboxProgress(false, "自动定位失败：视频不存在")
+                return@launch
+            }
+            val durationMs = AutoBboxDurationPolicy.resolve(media.durationMs, _durationMs.value)
+            if (durationMs <= 0L) {
+                _autoBboxProgress.value = AutoBboxProgress(false, "自动定位失败：视频时长未知，请手动框选")
+                return@launch
+            }
+            val box = hardCueAutoLocator.detect(media.uri, durationMs)
+            if (box == null) {
+                _autoBboxProgress.value = AutoBboxProgress(false, "自动定位失败，请手动框选")
+                return@launch
+            }
+            settings.setHardSubtitleBbox(mediaId, box)
+            _hardSubtitleBbox.value = box
+            startHardSubtitleOcr()
+            _autoBboxProgress.value = AutoBboxProgress(false, "已自动定位字幕区域，正在识别画面字幕")
+            delay(3_000)
+            _autoBboxProgress.value = AutoBboxProgress()
+        }
+    }
+
     fun startHardSubtitleOcr() {
         val id = currentMediaId ?: return
         hardOcrLastProgressAt = System.currentTimeMillis()
@@ -451,6 +525,7 @@ class PlayerViewModel @Inject constructor(
     /** 由 Choreographer 每帧调用；只在 cue 变化时写 state，避免逐帧重组。 */
     fun tick() {
         val player = playerInstance ?: return
+        if (scrubbing) return
         val position = player.currentPosition
         if (position != _currentPositionMs.value) _currentPositionMs.value = position
         LoopUtils.nextPosition(position, _loopRange.value)?.let { player.seekTo(it) }
@@ -495,9 +570,22 @@ class PlayerViewModel @Inject constructor(
 
     fun savePosition() {
         val id = currentMediaId ?: return
+        // 先同步取位置再落库：退出时会立刻 release，异步里再读会拿到已释放的 Player。
         val position = playerInstance?.currentPosition ?: return
         viewModelScope.launch(dispatchers.io) { mediaRepository.updatePosition(id, position) }
     }
+
+    /** 宿主进入后台：暂停并记位置。 */
+    fun onHostStop() = lifecycleTracker.onHostStop()
+
+    /** 宿主回到前台：仅在后台前确实在播放时恢复。 */
+    fun onHostStart() = lifecycleTracker.onHostStart()
+
+    /** 离开播放页（返回首页、跳转复习、视频被移除）：立即停播并释放。 */
+    fun onExit(mediaId: String? = null) = lifecycleTracker.onExit(mediaId, currentMediaId)
+
+    /** 媒体库删除视频时调用；只有删掉当前视频才停播。 */
+    fun stopIfCurrent(mediaId: String) = lifecycleTracker.onMediaRemoved(mediaId, currentMediaId)
 
     /**
      * v3.5 首次引导：进入播放器时判断是否需要浮出「点字幕可查词收藏」指引。

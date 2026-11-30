@@ -70,8 +70,16 @@ object SubtitleMasks {
         MaskMode.CLOZE -> DisplaySubtitle(cue.zh, cloze(cue.en))
     }
 
-    fun blurred(mode: MaskMode, revealed: Boolean): Boolean =
-        !revealed && (mode == MaskMode.BLUR_ZH || mode == MaskMode.BLUR_EN || mode == MaskMode.CLOZE)
+    /** 英文模糊只由 BLUR_EN 控制；中文与挖空各有独立表现，不能共用。 */
+    fun blurredEn(mode: MaskMode, revealed: Boolean): Boolean =
+        !revealed && mode == MaskMode.BLUR_EN
+
+    /** 中文模糊只由 BLUR_ZH 控制。 */
+    fun blurredZh(mode: MaskMode, revealed: Boolean): Boolean =
+        !revealed && mode == MaskMode.BLUR_ZH
+
+    /** 兼容旧调用；保留为英文模糊语义。挖空不再整行模糊。 */
+    fun blurred(mode: MaskMode, revealed: Boolean): Boolean = blurredEn(mode, revealed)
 
     fun revealActive(nowMs: Long, revealedAtMs: Long): Boolean =
         revealedAtMs > 0 && nowMs - revealedAtMs in 0 until REVEAL_DURATION_MS

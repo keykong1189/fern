@@ -93,6 +93,11 @@ fun AsrDialog(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 10.dp),
                     )
+                    progress.cancelled -> Text(
+                        "已取消。可点「重新生成」再试一次；画面有文字字幕时改用「识别画面字幕」更准确。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
                     progress.done -> Text(
                         if (progress.cueCount > 0) {
                             "已生成 ${progress.cueCount} 句字幕，点「查看字幕」跳转到列表。"
@@ -118,6 +123,8 @@ fun AsrDialog(
         },
         confirmButton = {
             when {
+                progress?.cancelled == true ->
+                    TextButton(onClick = onStart) { Text("重新生成") }
                 progress?.done == true && progress.cueCount > 0 ->
                     TextButton(onClick = onViewSubtitles) { Text("查看字幕") }
                 progress?.done == true ->

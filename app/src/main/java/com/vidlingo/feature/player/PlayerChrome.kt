@@ -55,6 +55,8 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -182,7 +185,8 @@ fun BoxScope.FloatingCueBubble(
         }
     }
     val revealed = SubtitleMasks.revealActive(SystemClock.elapsedRealtime(), revealedAt)
-    val blurred = SubtitleMasks.blurred(maskMode, revealed)
+    val enBlurred = SubtitleMasks.blurredEn(maskMode, revealed)
+    val zhBlurred = SubtitleMasks.blurredZh(maskMode, revealed)
     val revealMask: () -> Unit = {
         if (maskMode in setOf(MaskMode.BLUR_ZH, MaskMode.BLUR_EN, MaskMode.CLOZE)) {
             revealedAt = SystemClock.elapsedRealtime()
@@ -237,7 +241,7 @@ fun BoxScope.FloatingCueBubble(
                     ),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = if (blurred) Modifier.blur(4.dp) else Modifier,
+                    modifier = if (enBlurred) Modifier.blur(4.dp) else Modifier,
                 )
             }
             display.zh?.let { text ->
@@ -252,7 +256,7 @@ fun BoxScope.FloatingCueBubble(
                         lineHeight = if (compact) 14.sp else 15.sp,
                         shadow = Shadow(Color.Black, blurRadius = 4f),
                     ),
-                    modifier = (if (blurred) Modifier.blur(4.dp) else Modifier).clickable(onClick = reveal),
+                    modifier = (if (zhBlurred) Modifier.blur(4.dp) else Modifier).clickable(onClick = reveal),
                 )
             }
         }
@@ -310,6 +314,8 @@ fun PlayerControlDeck(
     onNext: () -> Unit,
     onSettings: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onScrubStart: (Long) -> Unit,
+    onScrubEnd: (Long) -> Unit,
     onSingleCueLoop: () -> Unit,
     onAbLoop: () -> Unit,
     onSkipBlank: () -> Unit,
@@ -322,7 +328,10 @@ fun PlayerControlDeck(
     onSubtitleList: (() -> Unit)? = null,
     /** v3.5：数据流向提示插槽，渲染在控制台上方，避免与底部控件重叠。 */
     overheadNotice: (@Composable () -> Unit)? = null,
+    currentMask: MaskMode = MaskMode.NONE,
+    onMaskSelect: (MaskMode) -> Unit = {},
 ) {
+    var maskMenuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier
             .fillMaxWidth()
@@ -404,7 +413,7 @@ fun PlayerControlDeck(
                             detectDragGestures(
                                 onDragStart = { offset ->
                                     lastX.floatValue = offset.x
-                                    onSeekTo(PlaybackControlPolicy.seekPosition(offset.x, size.width.toFloat(), durationMs))
+                                    onScrubStart(PlaybackControlPolicy.seekPosition(offset.x, size.width.toFloat(), durationMs))
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
@@ -414,7 +423,7 @@ fun PlayerControlDeck(
                                     )
                                 },
                                 onDragEnd = {
-                                    onSeekTo(
+                                    onScrubEnd(
                                         PlaybackControlPolicy.seekPosition(lastX.floatValue, size.width.toFloat(), durationMs),
                                     )
                                 },
@@ -438,7 +447,31 @@ fun PlayerControlDeck(
                 DeckTool(Icons.Rounded.FastForward, "跳到下句", onSkipBlank)
                 DeckTool(Icons.Rounded.Subtitles, "字幕模式", onSubtitleMode)
             }
-            DeckTool(Icons.Rounded.VisibilityOff, "遮挡字幕", onMask)
+            Box {
+                DeckTool(
+                    Icons.Rounded.VisibilityOff,
+                    if (currentMask == MaskMode.NONE) "遮挡字幕" else PlayerLabels.mask(currentMask),
+                    onClick = {
+                        // 单击直接给完整选项，包含中文/英文的隐藏与模糊，避免轮转跳过中文。
+                        maskMenuExpanded = true
+                    },
+                    currentMask != MaskMode.NONE,
+                )
+                DropdownMenu(
+                    expanded = maskMenuExpanded,
+                    onDismissRequest = { maskMenuExpanded = false },
+                ) {
+                    MaskMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = { Text(PlayerLabels.mask(mode), fontSize = 12.sp) },
+                            onClick = {
+                                maskMenuExpanded = false
+                                onMaskSelect(mode)
+                            },
+                        )
+                    }
+                }
+            }
             DeckTool(Icons.Rounded.Speed, if (speed == 1f) "播放倍速" else "${speed}x", onSpeed, speed != 1f)
             if (onSubtitleList != null) {
                 DeckTool(Icons.Rounded.Subtitles, "字幕列表", onSubtitleList)

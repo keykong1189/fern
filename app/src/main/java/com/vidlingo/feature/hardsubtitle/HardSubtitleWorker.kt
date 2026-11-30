@@ -49,7 +49,8 @@ class HardSubtitleWorker(
             val bbox = ep.settingsRepository().hardSubtitleBbox(mediaId).first() ?: return@withContext Result.failure()
             val media = ep.mediaRepository().getById(mediaId) ?: return@withContext Result.failure()
             val durationMs = media.durationMs.takeIf { it > 0 } ?: DEFAULT_DURATION_MS
-            val totalFrames = ((durationMs / FRAME_STEP_MS) + 1).toInt().coerceAtMost(MAX_FRAMES)
+            val frameStepMs = HardSubtitleSamplingPolicy.frameStepMs(durationMs)
+            val totalFrames = HardSubtitleSamplingPolicy.frameCount(durationMs, MAX_FRAMES)
             val chunks = (totalFrames + FRAMES_PER_CHUNK - 1) / FRAMES_PER_CHUNK
             if (chunkIndex >= chunks) return@withContext Result.success()
 
@@ -60,7 +61,7 @@ class HardSubtitleWorker(
 
             for (frameIndex in startFrame until endFrame) {
                 if (isStopped) return@withContext Result.success()
-                val timeMs = frameIndex * FRAME_STEP_MS
+                val timeMs = frameIndex * frameStepMs
                 val frame = ep.frameExtractor().extractFrame(media.uri, timeMs)
                 if (frame != null) {
                     collectSample(frame, timeMs, bbox, ep.ocrEngine())?.let { samples += it }
@@ -78,7 +79,11 @@ class HardSubtitleWorker(
                 )
             }
 
-            val cues = HardCueMerger.merge(samples).map { it.toEntity(mediaId) }
+            val cues = HardCueMerger.merge(
+                samples,
+                maxGapMs = maxOf(HardCueMerger.MAX_GAP_MS, frameStepMs + 300L),
+                frameDurationMs = frameStepMs,
+            ).map { it.toEntity(mediaId) }
             if (chunkIndex == 0) ep.hardCueDao().deleteForMedia(mediaId)
             if (cues.isNotEmpty()) ep.hardCueDao().insertAll(cues)
 
@@ -108,11 +113,13 @@ class HardSubtitleWorker(
         region: NormalizedBox,
         ocr: OcrEngine,
     ): OcrSample? {
-        val cropX = (region.x * frame.width).toInt().coerceIn(0, frame.width - 1)
-        val cropY = (region.y * frame.height).toInt().coerceIn(0, frame.height - 1)
-        val cropW = (region.w * frame.width).toInt().coerceAtLeast(1)
+        // 用户框可能只圈到第一行；取样外扩，OCR 后只保留实际识别到的文字区域。
+        val sampleRegion = OcrCropPolicy.expand(region)
+        val cropX = (sampleRegion.x * frame.width).toInt().coerceIn(0, frame.width - 1)
+        val cropY = (sampleRegion.y * frame.height).toInt().coerceIn(0, frame.height - 1)
+        val cropW = (sampleRegion.w * frame.width).toInt().coerceAtLeast(1)
             .coerceAtMost(frame.width - cropX)
-        val cropH = (region.h * frame.height).toInt().coerceAtLeast(1)
+        val cropH = (sampleRegion.h * frame.height).toInt().coerceAtLeast(1)
             .coerceAtMost(frame.height - cropY)
         val crop = Bitmap.createBitmap(frame, cropX, cropY, cropW, cropH)
         val lines = ocr.recognize(crop)
@@ -125,10 +132,10 @@ class HardSubtitleWorker(
         val right = lines.maxOf { it.right }
         val bottom = lines.maxOf { it.bottom }
         val fullBox = NormalizedBox(
-            x = region.x + left * region.w,
-            y = region.y + top * region.h,
-            w = (right - left) * region.w,
-            h = (bottom - top) * region.h,
+            x = sampleRegion.x + left * sampleRegion.w,
+            y = sampleRegion.y + top * sampleRegion.h,
+            w = (right - left) * sampleRegion.w,
+            h = (bottom - top) * sampleRegion.h,
         )
         return OcrSample(timeMs, text, fullBox)
     }

@@ -77,7 +77,7 @@ fun SubtitleOverlay(
                     text = text,
                     fontSize = style.zhFontSize,
                     style = style,
-                    blurred = maskMode == MaskMode.BLUR_ZH && SubtitleMasks.blurred(maskMode, revealed),
+                    blurred = SubtitleMasks.blurredZh(maskMode, revealed),
                 )
             }
             display.en?.let { text ->
@@ -85,7 +85,7 @@ fun SubtitleOverlay(
                     text = text,
                     fontSize = style.enFontSize,
                     style = style,
-                    blurred = SubtitleMasks.blurred(maskMode, revealed),
+                    blurred = SubtitleMasks.blurredEn(maskMode, revealed),
                 )
             }
         }

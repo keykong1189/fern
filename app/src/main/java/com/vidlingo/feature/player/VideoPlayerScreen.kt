@@ -180,11 +180,11 @@ import kotlinx.coroutines.launch
  */
 enum class PlayerMoreAction {
     MODE, SCRIPT, ANALYSIS, CLOZE, DICTATION, UNMASTERED, TOOLS,
-    IMPORT_SUBTITLE, GENERATE_SUBTITLE, HARD_CUE, HARD_OCR, BOOKMARK, REPLAY, NEXT_CUE,
+    IMPORT_SUBTITLE, GENERATE_SUBTITLE, HARD_CUE, AUTO_HARD_BBOX, HARD_OCR, BOOKMARK, REPLAY, NEXT_CUE,
     SEARCH_CUE, SWITCH_KIND, LEARNING_PANEL,
     // v3.5 二级菜单直控项
     SET_SPEED, SET_MASK, TOGGLE_SINGLE_LOOP, SET_AB, CLEAR_AB, TOGGLE_AUTO_SCROLL,
-    SKIP_BLANK, SUBTITLE_MODE, FULLSCREEN, CLEAR_HARD_CUES, CLEAR_BBOX,
+    SKIP_BLANK, SUBTITLE_MODE, FULLSCREEN, CLEAR_HARD_CUES, CLEAR_BBOX, TOGGLE_HARD_MASK,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -231,6 +231,8 @@ fun VideoPlayerScreen(
     var verifyRevealed by rememberSaveable { mutableStateOf(false) }
     var appliedMode by rememberSaveable { mutableStateOf<ListeningMode?>(null) }
     var selectingHardCue by rememberSaveable { mutableStateOf(false) }
+    // v3.5.6-hotfix：OCR 完成后默认不画绿色遮挡框，需要遮挡原画面时再从菜单开启。
+    var hardMaskVisible by rememberSaveable { mutableStateOf(false) }
     var bboxHint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(bboxHint) {
         if (bboxHint != null) {
@@ -255,6 +257,8 @@ fun VideoPlayerScreen(
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
     var videoContainerSize by remember { mutableStateOf(IntSize.Zero) }
+    // v3.5.6-hotfix：释放 Player 前先把 PlayerView 解绑，避免 Surface 回调碰到已释放实例。
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var showAsrDialog by rememberSaveable { mutableStateOf(false) }
     var asrHint by remember { mutableStateOf<String?>(null) }
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -264,6 +268,8 @@ fun VideoPlayerScreen(
     var showCueSearch by rememberSaveable { mutableStateOf(false) }
     // v3.1：竖屏短视频常驻「字幕列表」入口，点开半屏看全部中英文字幕，无需切长布局。
     var showSubtitleListSheet by rememberSaveable { mutableStateOf(false) }
+    // v3.5.6-hotfix：硬字幕 OCR 结果与常规字幕分开存，列表可一键切换查看。
+    var subtitleListShowsHard by rememberSaveable { mutableStateOf(false) }
     // v3.4：字幕气泡悬浮高度偏移（dp），拖动气泡可调；限制范围避免挡住人物面部。
     var cueBubbleOffset by remember { mutableStateOf(0.dp) }
     val bubbleDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -363,6 +369,7 @@ fun VideoPlayerScreen(
     val hardCues by viewModel.hardCues.collectAsState()
     val hardBbox by viewModel.hardSubtitleBbox.collectAsState()
     val hardOcrProgress by viewModel.hardOcrProgress.collectAsState()
+    val autoBboxProgress by viewModel.autoBboxProgress.collectAsState()
     val currentPositionMs by viewModel.currentPositionMs.collectAsState()
     // v3.5.3：切句到边界时必须给文字反馈，禁止静默无反应。
     fun stepCue(forward: Boolean) {
@@ -399,7 +406,12 @@ fun VideoPlayerScreen(
     val subtitleGuide: @Composable (Modifier) -> Unit = { guideModifier ->
         SubtitleOnboarding(
             hasBbox = hardBbox != null,
+            autoBboxRunning = autoBboxProgress.running,
             onFrameSelect = { selectingHardCue = true },
+            onAutoDetect = {
+                showToast("正在自动识别字幕位置…")
+                viewModel.autoDetectHardSubtitle(item.id)
+            },
             onOcr = { viewModel.startHardSubtitleOcr() },
             onAsr = { requestGenerateSubtitles() },
             onImport = { subtitleLauncher.launch(arrayOf("*/*")) },
@@ -410,6 +422,16 @@ fun VideoPlayerScreen(
     val activeHardCue = hardCues.firstOrNull { cue ->
         cue.startMs <= currentPositionMs && cue.endMs >= currentPositionMs
     }
+    // 硬字幕 OCR 只写 hard_cues 表；转成 Cue 后复用字幕列表/点击跳转，不污染外挂字幕。
+    val hardCueAsCues = remember(hardCues) { com.vidlingo.feature.hardsubtitle.HardCueDisplay.asCues(hardCues) }
+    val hardCueIndex = remember(hardCueAsCues, activeHardCue?.startMs) {
+        val found = hardCueAsCues.indexOfFirst { it.startMs == activeHardCue?.startMs }
+        if (found >= 0) found else 0
+    }
+    // 没有常规字幕时，当前硬字幕 OCR 兜底显示在气泡里。必须走 asCues 的中英拆分，
+    // 不能把 raw 文本塞进 en，否则中文遮挡/挖空对硬字幕无效。
+    val visibleCue = cue
+        ?: com.vidlingo.feature.hardsubtitle.HardCueDisplay.cueAt(hardCues, currentPositionMs)
     // v3.5.6：拖拽中只维护「容器像素」矩形用于实时绘制；入库坐标在松手时用
     // unprojectBoxForCrop 一次性反投影，避免把容器坐标直接当整帧坐标存进去。
     val liveSelectionRect = if (dragStart != null && dragEnd != null) {
@@ -534,7 +556,11 @@ fun VideoPlayerScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) viewModel.savePosition()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> viewModel.onHostStop()
+                Lifecycle.Event.ON_START -> viewModel.onHostStart()
+                else -> Unit
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -545,12 +571,23 @@ fun VideoPlayerScreen(
     BackHandler(enabled = true) { onPlayerBack() }
     DisposableEffect(Unit) {
         onDispose {
+            // v3.5.6-hotfix：返回首页 / 跳转复习 / 当前视频被删除，都会走到这里。
+            // 解绑 → 停播并释放，杜绝 Activity 作用域 VM 继续在后台出声。
+            playerViewRef?.player = null
+            viewModel.onExit(item.id)
+            playerViewRef = null
             applyFullscreen(activity, false)
             // v3.1 P0：离开播放页立即取消识别任务并清空进度，杜绝幽灵进度条跨页面残留。
             viewModel.clearHardOcrProgress()
         }
     }
 
+    // v3.5.6-hotfix：框选时强制 Fit 显示整帧，否则 Crop 会裁掉画面外的字幕，框不全。
+    val selectionFill = if (selectingHardCue) {
+        com.vidlingo.core.ui.VideoFill.Fit
+    } else {
+        com.vidlingo.core.ui.VideoFill.Crop
+    }
     val videoArea: @Composable (Modifier, Alignment, com.vidlingo.core.ui.VideoFill) -> Unit = { areaModifier, stageAlignment, fillMode ->
         Box(areaModifier) {
         AdaptiveVideoContainer(
@@ -583,6 +620,7 @@ fun VideoPlayerScreen(
                                     AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                                 player = viewModel.ensurePlayer()
+                                playerViewRef = this
                             }
                         },
                         update = {
@@ -592,6 +630,11 @@ fun VideoPlayerScreen(
                                 AspectRatioFrameLayout.RESIZE_MODE_FIT
                             }
                             it.player = viewModel.ensurePlayer()
+                            playerViewRef = it
+                        },
+                        onRelease = {
+                            it.player = null
+                            if (playerViewRef === it) playerViewRef = null
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -618,15 +661,16 @@ fun VideoPlayerScreen(
                                             kotlin.math.abs(end.x - start.x) >= 8f &&
                                             kotlin.math.abs(end.y - start.y) >= 8f
                                         ) {
-                                            // Crop 裁切偏移必须参与反投影，容器像素不能直接入库。
+                                            // 框选时按实际 Fill（Fit/Crop）反投影，容器像素不能直接入库。
                                             val normalized =
-                                                com.vidlingo.core.ui.VideoBoxProjector.unprojectBoxForCrop(
+                                                com.vidlingo.core.ui.VideoBoxProjector.unprojectBox(
                                                     x1 = start.x, y1 = start.y,
                                                     x2 = end.x, y2 = end.y,
                                                     videoWidth = videoSize.first,
                                                     videoHeight = videoSize.second,
                                                     containerWidth = videoContainerSize.width,
                                                     containerHeight = videoContainerSize.height,
+                                                    fill = fillMode,
                                                 )
                                             if (normalized != null && normalized.w > 0f && normalized.h > 0f) {
                                                 viewModel.setHardSubtitleBbox(normalized)
@@ -647,13 +691,13 @@ fun VideoPlayerScreen(
                         },
                     )
                     HardSubtitleOverlay(
-                        activeCue = activeHardCue,
+                        activeCue = if (hardMaskVisible) activeHardCue else null,
                         selectionBox = hardBbox,
                         videoSize = videoSize,
                         containerSize = videoContainerSize,
                         // 实时框走容器像素直绘，不参与归一化，严格跟随手指。
                         liveRect = liveSelectionRect,
-                        fill = com.vidlingo.core.ui.VideoFill.Crop,
+                        fill = fillMode,
                     )
                     if (selectingHardCue) {
                         Text(
@@ -677,6 +721,18 @@ fun VideoPlayerScreen(
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
+                    if (autoBboxProgress.running) {
+                        Text(
+                            autoBboxProgress.message ?: "正在自动识别字幕位置…",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 10.dp)
+                                .background(Color(0xCC000000), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                     TaskProgressBadge(
                         progress = hardOcrProgress?.let {
                             com.vidlingo.core.task.TaskProgress(
@@ -689,14 +745,21 @@ fun VideoPlayerScreen(
                         onCancel = { viewModel.clearHardOcrProgress() },
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
+                    // v3.5.6-hotfix：ASR 不依赖播放；关闭对话框后仍在画面上显示进度，可取消。
+                    TaskProgressBadge(
+                        progress = com.vidlingo.feature.asr.AsrTaskProgressMapper.map(asrProgress),
+                        label = "语音字幕",
+                        onCancel = { asrViewModel?.cancel(item.id) },
+                        modifier = Modifier.align(Alignment.TopStart),
+                    )
                 }
             },
             overlayContent = {
                 Box(Modifier.fillMaxSize()) {
                     // v2.1：字幕以气泡悬浮在画面内；文字点击走原 AI 链路，⋮ 走工具表。
                     FloatingCueBubble(
-                        cue = cue,
-                        index = cueIndex,
+                        cue = visibleCue,
+                        index = if (cue == null) hardCueIndex else cueIndex,
                         maskMode = effectiveMask,
                         visible = subtitleVisible,
                         compact = contentKind == ContentKind.SHORT_DRAMA || fullscreen,
@@ -708,10 +771,10 @@ fun VideoPlayerScreen(
                         },
                         onWordClick = { word ->
                             // v3.4.1：点词即译（本地缓存/词典），不弹完整卡片。
-                            analysisViewModel.showQuickGloss(word, cue?.en.orEmpty(), cue?.zh.orEmpty())
+                            analysisViewModel.showQuickGloss(word, visibleCue?.en.orEmpty(), visibleCue?.zh.orEmpty())
                         },
                         onAi = {
-                            val text = cue?.en?.takeIf { it.isNotBlank() } ?: cue?.zh.orEmpty()
+                            val text = visibleCue?.en?.takeIf { it.isNotBlank() } ?: visibleCue?.zh.orEmpty()
                             analysisViewModel.analyze(text)
                             showAnalysisSheet = true
                         },
@@ -910,6 +973,10 @@ fun VideoPlayerScreen(
             PlayerMoreAction.IMPORT_SUBTITLE -> subtitleLauncher.launch(arrayOf("*/*"))
             PlayerMoreAction.GENERATE_SUBTITLE -> requestGenerateSubtitles()
             PlayerMoreAction.HARD_CUE -> selectingHardCue = !selectingHardCue
+            PlayerMoreAction.AUTO_HARD_BBOX -> {
+                showToast("正在自动识别字幕位置…")
+                viewModel.autoDetectHardSubtitle(item.id)
+            }
             PlayerMoreAction.HARD_OCR -> viewModel.startHardSubtitleOcr()
             PlayerMoreAction.BOOKMARK -> bookmarkCurrentCue()
             PlayerMoreAction.REPLAY -> viewModel.replayCurrentCue()
@@ -953,6 +1020,10 @@ fun VideoPlayerScreen(
             PlayerMoreAction.SUBTITLE_MODE -> cycleSubtitleModeAction()
             PlayerMoreAction.FULLSCREEN -> toggleFullscreen()
             PlayerMoreAction.CLEAR_HARD_CUES -> viewModel.clearHardSubtitleCues()
+            PlayerMoreAction.TOGGLE_HARD_MASK -> {
+                hardMaskVisible = !hardMaskVisible
+                showToast(if (hardMaskVisible) "已显示硬字幕遮挡框" else "已隐藏硬字幕遮挡框")
+            }
             PlayerMoreAction.CLEAR_BBOX -> {
                 viewModel.clearHardSubtitleBbox()
                 selectingHardCue = false
@@ -970,7 +1041,7 @@ fun VideoPlayerScreen(
             onPrevious = { stepCue(false) },
             onNext = { stepCue(true) },
             onCloze = { showClozeSheet = true },
-            hint = asrHint ?: asrProgress?.let { "字幕生成 ${it.stage} ${it.percent}%" }
+            hint = autoBboxProgress.message ?: asrHint ?: asrProgress?.let { "字幕生成 ${it.stage} ${it.percent}%" }
                 ?: hardOcrProgress?.takeIf { it.isVisible }?.let { "画面字幕识别 ${it.percent}%" },
         )
     }
@@ -1031,6 +1102,11 @@ fun VideoPlayerScreen(
         )
     }
 
+    // 自动定位：运行中常驻提示 + 完成/失败 Toast，避免用户以为没反应。
+    LaunchedEffect(autoBboxProgress.message) {
+        autoBboxProgress.message?.let(::showToast)
+    }
+
     // 生成成功后刷新字幕列表，否则用户点「查看字幕」看到的还是旧内容。
     val finishedAsr = asrProgress
     LaunchedEffect(finishedAsr?.done, finishedAsr?.cueCount) {
@@ -1066,7 +1142,7 @@ fun VideoPlayerScreen(
         modifier = modifier.playerKeyScope(
             viewModel = viewModel,
             mode = listeningMode,
-            onToggleMask = { maskMode = nextMask(maskMode) },
+            onToggleMask = { maskMode = MaskCycle.next(maskMode, visibleCue) },
             onLookup = { showScriptSheet = true },
             onBlindSpace = {
                 // 盲听：Space 重播当前句并切验证显示字幕对答案
@@ -1138,6 +1214,8 @@ fun VideoPlayerScreen(
                 onNext = { stepCue(true) },
                 onSettings = { showToolsSheet = true },
                 onSeekTo = seekTo,
+                onScrubStart = viewModel::beginScrub,
+                onScrubEnd = viewModel::endScrub,
                 onSingleCueLoop = {
                     val next = !singleCueLoop
                     viewModel.setSingleCueLoop(next)
@@ -1147,7 +1225,7 @@ fun VideoPlayerScreen(
                 onSkipBlank = skipBlankToNextCue,
                 onSubtitleMode = cycleSubtitleModeAction,
                 onMask = {
-                    maskMode = nextMask(maskMode)
+                    maskMode = MaskCycle.next(maskMode, visibleCue)
                     showToast("遮挡模式：${PlayerLabels.mask(maskMode)}")
                 },
                 onSpeed = cycleSpeed,
@@ -1157,13 +1235,18 @@ fun VideoPlayerScreen(
                 onSubtitleList = if (contentKind == ContentKind.SHORT_DRAMA) {
                     { showSubtitleListSheet = true }
                 } else null,
+                currentMask = effectiveMask,
+                onMaskSelect = { mode ->
+                    maskMode = mode
+                    showToast("遮挡模式：${PlayerLabels.mask(mode)}")
+                },
             )
         }
         when {
             fullscreen -> Box(
                 Modifier.padding(padding).fillMaxSize().background(Color.Black),
             ) {
-                videoArea(Modifier.fillMaxSize(), Alignment.Center, com.vidlingo.core.ui.VideoFill.Crop)
+                videoArea(Modifier.fillMaxSize(), Alignment.Center, selectionFill)
                 if (overlayVisible) {
                     // 全屏时两个悬浮层必须分别贴顶/贴底；直接顺序叠放会都挤在顶部。
                     Box(Modifier.fillMaxSize()) {
@@ -1190,7 +1273,7 @@ fun VideoPlayerScreen(
                             Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp))
                                 .background(com.vidlingo.core.ui.theme.VidLingoColors.VideoBackdrop),
                         ) {
-                            videoArea(Modifier.fillMaxSize(), Alignment.TopCenter, com.vidlingo.core.ui.VideoFill.Crop)
+                            videoArea(Modifier.fillMaxSize(), Alignment.TopCenter, selectionFill)
                             if (overlayVisible) topBarLayer()
                         }
                         if (showSubtitleGuide) subtitleGuide(Modifier.fillMaxWidth())
@@ -1201,7 +1284,7 @@ fun VideoPlayerScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(com.vidlingo.core.ui.theme.VidLingoColors.VideoBackdrop),
                             ) {
-                                videoArea(Modifier.fillMaxSize(), Alignment.Center, com.vidlingo.core.ui.VideoFill.Crop)
+                                videoArea(Modifier.fillMaxSize(), Alignment.Center, selectionFill)
                                 if (overlayVisible) topBarLayer()
                             }
                             Column(
@@ -1240,7 +1323,7 @@ fun VideoPlayerScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(com.vidlingo.core.ui.theme.VidLingoColors.VideoBackdrop),
                     ) {
-                        videoArea(Modifier.fillMaxSize(), Alignment.Center, com.vidlingo.core.ui.VideoFill.Crop)
+                        videoArea(Modifier.fillMaxSize(), Alignment.Center, selectionFill)
                         if (overlayVisible) topBarLayer()
                     }
                 }
@@ -1376,6 +1459,7 @@ fun VideoPlayerScreen(
             autoScroll = cueAutoScroll,
             hasBbox = hardBbox != null,
             hasHardCues = hardCues.isNotEmpty(),
+            hardMaskVisible = hardMaskVisible,
             containerColor = playerSheetSurface(),
             onAction = { action, value -> onMoreAction(action, value) },
             onDismiss = { showToolsSheet = false },
@@ -1404,32 +1488,42 @@ fun VideoPlayerScreen(
         ) {
             // v3.1.1：标题与列表共用同一块面板底色，消除白标题 + 黑列表的断层。
             val sheetBg = playerSheetSurface()
+            val listCues = if (subtitleListShowsHard) hardCueAsCues else cues
             Column(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max = 520.dp).background(sheetBg)) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "全部字幕（${cues.size} 句）",
+                        "全部字幕（${listCues.size} 句）",
                         fontSize = 16.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
+                    if (hardCues.isNotEmpty()) {
+                        TextButton(onClick = { subtitleListShowsHard = !subtitleListShowsHard }) {
+                            Text(if (subtitleListShowsHard) "常规字幕" else "硬字幕 OCR ${hardCues.size}")
+                        }
+                    }
                     TextButton(onClick = { cueQuery = ""; showSubtitleListSheet = false; showCueSearch = true }) {
                         Text("查找")
                     }
                 }
-                if (cues.isEmpty()) {
+                if (listCues.isEmpty()) {
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 160.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("暂无字幕，请先生成或导入", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Text(
+                            if (subtitleListShowsHard) "暂无硬字幕 OCR 结果" else "暂无字幕，请先生成或导入",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
                     }
                 } else {
                     CueContextList(
-                        cues = cues,
-                        currentIndex = cueIndex,
+                        cues = listCues,
+                        currentIndex = if (subtitleListShowsHard) hardCueIndex else cueIndex,
                         onSeek = { viewModel.ensurePlayer().seekTo(it); showSubtitleListSheet = false },
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         autoScroll = true,
@@ -1561,6 +1655,8 @@ private fun PlayerControls(
     onMoreAction: (PlayerMoreAction) -> Unit,
     onSeekBy: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
+    onScrubStart: (Long) -> Unit,
+    onScrubEnd: (Long) -> Unit,
     onTogglePlay: () -> Unit,
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
@@ -1619,7 +1715,7 @@ private fun PlayerControls(
                     }
                 }
             }
-            PlaybackScrubber(currentPositionMs, durationMs, onSeekTo)
+            PlaybackScrubber(currentPositionMs, durationMs, onSeekTo, onScrubStart, onScrubEnd)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 horizontalArrangement = Arrangement.Center,
@@ -1784,6 +1880,8 @@ private fun PlaybackScrubber(
     positionMs: Long,
     durationMs: Long,
     onSeek: (Long) -> Unit,
+    onScrubStart: (Long) -> Unit,
+    onScrubEnd: (Long) -> Unit,
 ) {
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val thumb = 12.dp
@@ -1792,13 +1890,21 @@ private fun PlaybackScrubber(
             .fillMaxWidth()
             .height(20.dp)
             .pointerInput(durationMs) {
+                var lastScrubMs = positionMs
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
-                        if (durationMs > 0) onSeek((offset.x / size.width * durationMs).toLong().coerceIn(0L, durationMs))
+                        if (durationMs > 0) {
+                            val target = (offset.x / size.width * durationMs).toLong().coerceIn(0L, durationMs)
+                            lastScrubMs = target
+                            onScrubStart(target)
+                        }
                     },
+                    onDragEnd = { if (durationMs > 0) onScrubEnd(lastScrubMs) },
                 ) { change, _ ->
                     if (durationMs > 0) {
-                        onSeek((change.position.x / size.width * durationMs).toLong().coerceIn(0L, durationMs))
+                        val target = (change.position.x / size.width * durationMs).toLong().coerceIn(0L, durationMs)
+                        lastScrubMs = target
+                        onSeek(target)
                     }
                 }
             },
@@ -1979,7 +2085,7 @@ private fun LearningPanel(
             ControlButton(stringResource(R.string.clear_loop), Modifier.weight(1f)) { onClearLoop() }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ControlButton(stringResource(R.string.mask), Modifier.weight(1f)) { onMaskChange(nextMask(maskMode)) }
+            ControlButton(stringResource(R.string.mask), Modifier.weight(1f)) { onMaskChange(MaskCycle.next(maskMode, cue)) }
             ControlButton(stringResource(R.string.import_subtitle), Modifier.weight(1f)) { onImportSubtitle() }
             ControlButton("分析", Modifier.weight(1f)) { onAnalyze() }
             ControlButton("听写", Modifier.weight(1f)) { onDictation() }
@@ -1995,9 +2101,6 @@ private fun LearningPanel(
     }
     }
 }
-
-private fun nextMask(current: MaskMode): MaskMode =
-    MaskMode.entries[(current.ordinal + 1) % MaskMode.entries.size]
 
 private fun applyFullscreen(activity: Activity?, enable: Boolean) {
     val window = activity?.window ?: return
@@ -2068,17 +2171,19 @@ private fun currentGestureHint(context: Context, brightness: Boolean): GestureHi
 }
 
 private fun applyVerticalStep(context: Context, delta: Float, leftSide: Boolean) {
+    // delta 是屏幕坐标增量（下滑 > 0）；先转成「上滑为正」再应用。
+    val upward = PlayerGesturePolicy.upwardDelta(delta)
     if (leftSide) {
         val activity = context as? Activity ?: return
         val attrs = activity.window.attributes
         val current = attrs.screenBrightness.takeIf { it > 0f } ?: 0.5f
-        attrs.screenBrightness = (current + delta / 2000f).coerceIn(0.05f, 1f)
+        attrs.screenBrightness = (current + upward / 2000f).coerceIn(0.05f, 1f)
         activity.window.attributes = attrs
     } else {
         val manager = context.getSystemService(AudioManager::class.java) ?: return
         manager.adjustStreamVolume(
             AudioManager.STREAM_MUSIC,
-            if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+            if (PlayerGesturePolicy.isRaise(delta)) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
             0,
         )
     }

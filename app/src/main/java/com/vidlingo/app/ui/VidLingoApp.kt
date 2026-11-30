@@ -83,6 +83,8 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
     val vocabularyViewModel: VocabularyViewModel = viewModel()
     val reviewViewModel: ReviewViewModel = viewModel()
     val asrViewModel: AsrViewModel = viewModel()
+    // v3.5.6-hotfix：与播放页共用同一 Activity 作用域实例，删除视频时可直接停播。
+    val playerViewModel: PlayerViewModel = viewModel()
     val playerDeps = com.vidlingo.app.di.PlayerDeps.from(context.applicationContext)
     val themeMode by settingsViewModel.themeMode.collectAsState()
     val items by mediaViewModel.items.collectAsState()
@@ -143,7 +145,7 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
     if (targetId != null && active != null) {
         VideoPlayerScreen(
             item = active,
-            viewModel = viewModel(),
+            viewModel = playerViewModel,
             analysisViewModel = viewModel(),
             clozeViewModel = viewModel(),
             cefrLexicon = playerDeps.cefrLexicon(),
@@ -234,7 +236,12 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                     onCreateFolder = mediaViewModel::createFolder,
                     onDeleteFolder = { mediaViewModel.deleteFolder(it.id) },
                     onMoveToFolder = { media, folderId -> mediaViewModel.moveToFolder(media.id, folderId) },
-                    onDeleteMedia = { mediaViewModel.deleteMedia(it.id) },
+                    onDeleteMedia = { media ->
+                        // v3.5.6-hotfix：删掉正在播放的视频时立即停播，避免残留声音。
+                        playerViewModel.stopIfCurrent(media.id)
+                        if (activeItemId == media.id) activeItemId = null
+                        mediaViewModel.deleteMedia(media.id)
+                    },
                     onImportNetwork = { url, name -> mediaViewModel.importNetwork(url, name) },
                     invalidMedia = invalidMedia,
                     onDismissInvalidMedia = mediaViewModel::dismissInvalidMedia,

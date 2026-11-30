@@ -22,6 +22,7 @@ data class AsrProgress(
     val running: Boolean,
     val done: Boolean = false,
     val failed: Boolean = false,
+    val cancelled: Boolean = false,
     val cueCount: Int = 0,
 )
 
@@ -62,15 +63,16 @@ class AsrViewModel @Inject constructor(
     fun progress(mediaId: String): Flow<AsrProgress?> =
         WorkManager.getInstance(context)
             .getWorkInfosByTagFlow(AsrSubtitleWorker.tagFor(mediaId)).map { infos ->
-                val info = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
-                    ?: infos.maxByOrNull { it.state.ordinal }
+                val byPhase = infos.map { info -> info to statePhase(info.state) }
+                val preferredPhase = AsrWorkSelectionPolicy.preferred(byPhase.map { it.second })
                     ?: return@map null
-                val phase = when (info.state) {
-                    WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> AsrPhase.PENDING
-                    WorkInfo.State.RUNNING -> AsrPhase.RUNNING
-                    WorkInfo.State.SUCCEEDED -> AsrPhase.SUCCEEDED
-                    WorkInfo.State.FAILED -> AsrPhase.FAILED
-                    WorkInfo.State.CANCELLED -> AsrPhase.CANCELLED
+                val info = byPhase.first { it.second == preferredPhase }.first
+                val phase = when (preferredPhase) {
+                    AsrWorkPhase.PENDING -> AsrPhase.PENDING
+                    AsrWorkPhase.RUNNING -> AsrPhase.RUNNING
+                    AsrWorkPhase.SUCCEEDED -> AsrPhase.SUCCEEDED
+                    AsrWorkPhase.FAILED -> AsrPhase.FAILED
+                    AsrWorkPhase.CANCELLED -> AsrPhase.CANCELLED
                 }
                 AsrProgressMapper.map(
                     AsrWorkSnapshot(
@@ -81,4 +83,12 @@ class AsrViewModel @Inject constructor(
                     ),
                 )
             }
+
+    private fun statePhase(state: WorkInfo.State): AsrWorkPhase = when (state) {
+        WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> AsrWorkPhase.PENDING
+        WorkInfo.State.RUNNING -> AsrWorkPhase.RUNNING
+        WorkInfo.State.SUCCEEDED -> AsrWorkPhase.SUCCEEDED
+        WorkInfo.State.FAILED -> AsrWorkPhase.FAILED
+        WorkInfo.State.CANCELLED -> AsrWorkPhase.CANCELLED
+    }
 }

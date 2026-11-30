@@ -33,6 +33,14 @@ class AsrProgressMapperTest {
     }
 
     @Test
+    fun `cancelled is retryable instead of terminal`() {
+        val p = AsrProgressMapper.map(AsrWorkSnapshot(AsrPhase.CANCELLED, 100, "已取消"))
+        assertTrue(p.cancelled)
+        assertFalse(p.done)
+        assertTrue(p.stage.contains("重新生成"))
+    }
+
+    @Test
     fun `failure is terminal and visible`() {
         val p = AsrProgressMapper.map(AsrWorkSnapshot(AsrPhase.FAILED, 0, "生成失败"))
         assertTrue(p.done)
