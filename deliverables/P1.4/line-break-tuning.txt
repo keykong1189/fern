@@ -1,0 +1,18 @@
+words 233 gt_lines 32 gt_boundaries 32
+
+Top configs (GT speakers):
+f1=0.543 pause=150 resp=150 maxw=12 tp=19 fp=19 fn=13 lines=39
+f1=0.543 pause=150 resp=120 maxw=12 tp=19 fp=19 fn=13 lines=39
+f1=0.543 pause=150 resp=100 maxw=12 tp=19 fp=19 fn=13 lines=39
+f1=0.543 pause=150 resp=80 maxw=12 tp=19 fp=19 fn=13 lines=39
+f1=0.541 pause=150 resp=150 maxw=10 tp=20 fp=22 fn=12 lines=43
+f1=0.541 pause=150 resp=120 maxw=10 tp=20 fp=22 fn=12 lines=43
+f1=0.541 pause=150 resp=100 maxw=10 tp=20 fp=22 fn=12 lines=43
+f1=0.541 pause=150 resp=80 maxw=10 tp=20 fp=22 fn=12 lines=43
+f1=0.528 pause=150 resp=150 maxw=11 tp=19 fp=21 fn=13 lines=41
+f1=0.528 pause=150 resp=120 maxw=11 tp=19 fp=21 fn=13 lines=41
+f1=0.528 pause=150 resp=100 maxw=11 tp=19 fp=21 fn=13 lines=41
+f1=0.528 pause=150 resp=80 maxw=11 tp=19 fp=21 fn=13 lines=41
+
+Best config with predicted labels:
+f1=0.388 pause=150 resp=150 maxw=12 tp=13 fp=22 fn=19 lines=36

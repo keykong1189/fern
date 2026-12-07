@@ -35,16 +35,29 @@ class SpeakerAwareCueBuilderTest {
     }
 
     @Test
-    fun `long run cuts near preposition`() {
-        val words = (0 until 10).map { i ->
+    fun `long run cuts near preposition after twelve words`() {
+        val words = (0 until 14).map { i ->
             SpeakerAwareCueBuilder.SpeakerWord(
-                word(i, i * 500L, i * 500L + 400L, if (i == 6) "with" else "w$i"),
+                word(i, i * 500L, i * 500L + 400L, if (i == 9) "with" else "w$i"),
                 0,
             )
         }
         val cues = SpeakerAwareCueBuilder.build(words)
         assertEquals(2, cues.size)
-        assertEquals(6, cues[0].text.split(' ').size)
+        assertEquals(9, cues[0].text.split(' ').size)
         assertEquals("with", cues[1].text.split(' ').first())
+    }
+
+    @Test
+    fun `all right response cuts before all`() {
+        val words = listOf(
+            SpeakerAwareCueBuilder.SpeakerWord(word(0, 100, 900, "privileges"), 0),
+            SpeakerAwareCueBuilder.SpeakerWord(word(1, 1400, 1700, "all"), 1),
+            SpeakerAwareCueBuilder.SpeakerWord(word(2, 1700, 1900, "right"), 1),
+        )
+        val cues = SpeakerAwareCueBuilder.build(words)
+        assertEquals(2, cues.size)
+        assertEquals("privileges", cues[0].text)
+        assertEquals("all right", cues[1].text)
     }
 }

@@ -107,7 +107,31 @@ object WordSpeakerAssigner {
             labels[i] = speakerIds[current]
             current = prev[i][current]
         }
-        return if (labels.distinct().size >= 2) labels else null
+        val smoothed = smoothSpeakerOnset(labels, speakerIds, 3)
+        shiftDeterminerOnset(smoothed, words)
+        return if (smoothed.distinct().size >= 2) smoothed else null
+    }
+
+    /**
+     * 说话人在句首切换时声纹有 2~3 词延迟；若一个短 run 后面连续 3 词
+     * 都是另一个说话人，就把整个 run 纠正过去。
+     */
+    private fun smoothSpeakerOnset(labels: IntArray, speakerIds: List<Int>, lookahead: Int): IntArray {
+        val out = labels.copyOf()
+        var i = 0
+        while (i < out.size) {
+            val run = out[i]
+            var j = i + 1
+            while (j < out.size && out[j] == run) j++
+            if (i > 0 && j < out.size) {
+                val window = out.copyOfRange(j, minOf(out.size, j + lookahead))
+                if (window.size >= 2 && window.all { it == window[0] } && window[0] != run) {
+                    for (k in i until j) out[k] = window[0]
+                }
+            }
+            i = j
+        }
+        return out
     }
 
     private fun initialCentroids(embeddings: List<FloatArray>, k: Int): List<FloatArray> {
@@ -131,6 +155,16 @@ object WordSpeakerAssigner {
         val first = embeddings[0]
         val farthest = embeddings.maxByOrNull { 1f - cosine(first, it) } ?: first
         return listOf(first, farthest)
+    }
+
+    /** 限定词（your/the/my…）不能开启新说话人；把 its + 名词留在前一段。 */
+    private fun shiftDeterminerOnset(labels: IntArray, words: List<AlignedWord>) {
+        val determiners = setOf("your", "the", "a", "an", "my", "his", "her", "their")
+        for (i in 1 until labels.size) {
+            if (labels[i] != labels[i - 1] && words[i].text.lowercase() in determiners) {
+                for (k in i until minOf(labels.size, i + 2)) labels[k] = labels[i - 1]
+            }
+        }
     }
 
     private fun normalize(v: FloatArray): FloatArray {

@@ -10,13 +10,20 @@ package com.vidlingo.feature.asr
 object SpeakerAwareCueBuilder {
 
     data class Config(
-        val pauseGapMs: Long = 300L,
-        val maxWords: Int = 8,
-        val minWords: Int = 2,
+        /** 用户标注校准：真实换行常见 100~300ms 间隙。 */
+        val pauseGapMs: Long = 150L,
+        /** 短回应词只需 ~100ms 停顿即强制切。 */
+        val responseGapMs: Long = 100L,
+        /** 宁可长一点也不把动词和宾语拆开。 */
+        val maxWords: Int = 12,
+        val minWords: Int = 3,
     )
 
     private val SOFT_BREAKS = setOf(
         "to", "in", "on", "at", "of", "for", "with", "and", "but", "so", "because",
+    )
+    private val RESPONSE_WORDS = setOf(
+        "what", "oh", "well", "yes", "no", "okay", "sure", "right",
     )
 
     data class SpeakerWord(
@@ -52,11 +59,27 @@ object SpeakerAwareCueBuilder {
             val prev = words[i - 1]
             val curr = words[i]
             val speakerChanged = curr.speakerId != prev.speakerId
-            val pause = curr.word.startMs - prev.word.endMs > config.pauseGapMs
-            val tooLong = i - start >= config.maxWords
-            if (speakerChanged || pause || tooLong) {
+            val gap = curr.word.startMs - prev.word.endMs
+            val pause = gap > config.pauseGapMs
+            val response = curr.word.text.lowercase() in RESPONSE_WORDS &&
+                gap >= config.responseGapMs
+            val allRight = curr.word.text.equals("right", ignoreCase = true) &&
+                i - 1 > start &&
+                words[i - 1].word.text.equals("all", ignoreCase = true) &&
+                gap >= config.responseGapMs
+            val currLower = curr.word.text.lowercase()
+            val prevLower = prev.word.text.lowercase()
+            val determiner = currLower in setOf("your", "the", "a", "an", "my", "his", "her", "their")
+            val verbBeforeObject = prevLower in setOf(
+                "keep", "buy", "get", "have", "make", "take", "see", "know", "pick",
+            )
+            val limit = config.maxWords + if (determiner) (if (verbBeforeObject) 4 else 2) else 0
+            val tooLong = i - start >= limit
+            if (speakerChanged || pause || response || allRight || tooLong) {
                 var cut = i
-                if (tooLong && !speakerChanged && !pause) {
+                if (allRight) {
+                    cut = i - 1
+                } else if (tooLong && !speakerChanged && !pause && !response) {
                     val soft = (i - 1 downTo start + config.minWords).firstOrNull { idx ->
                         SOFT_BREAKS.contains(words[idx].word.text.lowercase())
                     }
