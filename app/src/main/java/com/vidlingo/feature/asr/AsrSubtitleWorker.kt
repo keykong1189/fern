@@ -311,11 +311,12 @@ class AsrSubtitleWorker(
                     // 再按“换人必切”重组 cue。大区 Diarization 与 FA 本身都不改。
                     if (fa.words.isNotEmpty()) {
                         var cueCentroids: List<FloatArray>? = null
+                        var cueVectors: List<FloatArray> = emptyList()
                         val wordEmbeddings = if (timelineSpeakerCount == 1) {
                             val embeddingEngine = EmbeddingEngine(DiarizationModels.get(applicationContext).embedding)
                             val pcmFile = File(pcmPath)
                             // cue 级 embedding 更稳，先用 5 词 cue 求出两个说话人质心。
-                            val cueVectors = fa.segments.map { seg ->
+                            cueVectors = fa.segments.map { seg ->
                                 val s = (seg.startMs - 100L).coerceAtLeast(0L)
                                 val d = (seg.endMs - seg.startMs + 200L).coerceAtLeast(200L)
                                 embeddingEngine.embed(Pcm16Mono.readFloat(pcmFile, s, d))
@@ -353,10 +354,18 @@ class AsrSubtitleWorker(
                         )
                         if (labels != null) {
                             val rebuilt = SpeakerAwareCueBuilder.build(
-                                fa.words.mapIndexed { i, w ->
+                                words = fa.words.mapIndexed { i, w ->
                                     SpeakerAwareCueBuilder.SpeakerWord(w, labels[i])
                                 },
-                            )
+                                segmentBoundaries = usable.map { it.startMs },
+                            ).let { built ->
+                                val centers = cueCentroids
+                                if (centers != null && cueVectors.size == built.size) {
+                                    CueSpeakerReassigner.reassign(built, cueVectors, centers)
+                                } else {
+                                    built
+                                }
+                            }
                             if (rebuilt.isNotEmpty()) {
                                 aligned = rebuilt
                                 speakerAwareCues = true

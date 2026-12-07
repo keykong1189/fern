@@ -17,6 +17,10 @@ object SpeakerAwareCueBuilder {
         /** 宁可长一点也不把动词和宾语拆开。 */
         val maxWords: Int = 12,
         val minWords: Int = 3,
+        /** Moonshine 原始 segment 边界优先，>50ms 间隙直接切。 */
+        val moonshineBoundaryGapMs: Long = 50L,
+        /** 同说话人且 <8 词时允许保留一次 Moonshine 边界合并。 */
+        val mergeUnderWords: Int = 8,
     )
 
     private val SOFT_BREAKS = setOf(
@@ -31,10 +35,15 @@ object SpeakerAwareCueBuilder {
         val speakerId: Int,
     )
 
-    fun build(words: List<SpeakerWord>, config: Config = Config()): List<AsrSegment> {
+    fun build(
+        words: List<SpeakerWord>,
+        config: Config = Config(),
+        segmentBoundaries: List<Long> = emptyList(),
+    ): List<AsrSegment> {
         if (words.isEmpty()) return emptyList()
         val out = mutableListOf<AsrSegment>()
         var start = 0
+        var mergesUsed = 0
 
         fun flush(endExclusive: Int) {
             if (endExclusive <= start) return
@@ -60,7 +69,12 @@ object SpeakerAwareCueBuilder {
             val curr = words[i]
             val speakerChanged = curr.speakerId != prev.speakerId
             val gap = curr.word.startMs - prev.word.endMs
-            val pause = gap > config.pauseGapMs
+            val moonshineBoundary = segmentBoundaries.any { b ->
+                curr.word.startMs >= b && prev.word.endMs < b && gap > config.moonshineBoundaryGapMs
+            }
+            val canMergeSameSpeaker = !speakerChanged &&
+                i - start < config.mergeUnderWords && mergesUsed == 0
+            val pause = gap > config.pauseGapMs && !(moonshineBoundary && canMergeSameSpeaker)
             val response = curr.word.text.lowercase() in RESPONSE_WORDS &&
                 gap >= config.responseGapMs
             val allRight = curr.word.text.equals("right", ignoreCase = true) &&
@@ -75,7 +89,8 @@ object SpeakerAwareCueBuilder {
             )
             val limit = config.maxWords + if (determiner) (if (verbBeforeObject) 4 else 2) else 0
             val tooLong = i - start >= limit
-            if (speakerChanged || pause || response || allRight || tooLong) {
+            if (speakerChanged || pause || response || allRight || tooLong || moonshineBoundary) {
+                if (moonshineBoundary && canMergeSameSpeaker) mergesUsed++
                 var cut = i
                 if (allRight) {
                     cut = i - 1
