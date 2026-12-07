@@ -66,6 +66,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.vidlingo.app.BuildConfig
 import com.vidlingo.app.R
 import com.vidlingo.core.crash.CrashLogStore
 import com.vidlingo.core.mastery.CefrLevel
@@ -406,6 +407,16 @@ fun SettingsScreen(
                 }
                 crashExportHint?.let { Text(it, fontSize = 12.sp, color = SageGreen) }
             }
+
+            // ── 版本信息 ──────────────────────────────────
+            Text(
+                "Fern ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 8.dp),
+            )
         }
 
         if (showClearCrashConfirm) {

@@ -94,7 +94,7 @@ penalty=0.05 minrun=2 counts=[22,37] switches=10
   - `app/src/androidTest/java/com/vidlingo/core/diarization/CueSpeakerSplitterInstrumentedTest.kt`
   - `app/src/androidTest/assets/diarization/{re-16k.pcm,re-cue-ranges.tsv}`
 - Release：`deliverables/v3.6.0/Fern-v3.6.0-release-signed.apk`
-  - SHA-256 `4a1fee18bffca628981954c25d20e75165510d379ca1b1f3e3ad0a2244443924`
+  - SHA-256 `482698a0a483fd9d12be4596fe13cdef3465a4ef43059715c543b3468f8ef24d`
 
 ---
 

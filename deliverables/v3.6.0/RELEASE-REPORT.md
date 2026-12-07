@@ -116,7 +116,7 @@ mapping={1:2, 2:3, 4:4, 6:5, 9:1}
 | 签名 | CN=Fern, OU=VidLingo, O=VidLingo, C=CN |
 | 签名证书 SHA-256 | `4307eae0fd712d6fc8e5b30144d89d52f0b9282559f3c22a58828fce25130435` |
 | APK | `deliverables/v3.6.0/Fern-v3.6.0-release-signed.apk` |
-| APK SHA-256 | `4a1fee18bffca628981954c25d20e75165510d379ca1b1f3e3ad0a2244443924` |
+| APK SHA-256 | `482698a0a483fd9d12be4596fe13cdef3465a4ef43059715c543b3468f8ef24d` |
 | 大小 | 238MB |
 
 发布前检查：
@@ -137,6 +137,7 @@ MuMu 上 91s re.mp4 实际是两位男声交流，但 segmentation 把 99.6% fra
 - 强制 K=2：多起点 K-Means + Viterbi 时间连续性（`switchPenalty=0.01`，gap 衰减）+ 最小连续段长 2 + 平衡约束。
 - 91s 视频仪器测试通过：59 cues 切成 12/47 两组，至少 2 speaker，切换次数与时间顺滑度均在断言范围内。
 - 30s bro 基线（`DiarizationAlignmentTest` 3/3）与 bro 全片 62.2% 最优映射结果不受影响。
+- 设置页底部新增 `Fern 3.6.0 (39)` 版本标识，便于真机核对安装版本。
 
 详见 `deliverables/P1.4/CUE-SPLIT-FALLBACK-REPORT.md`。
 
