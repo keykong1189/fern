@@ -283,11 +283,17 @@ class AsrSubtitleWorker(
                 }
                 if (isStopped) return@withContext Result.success()
 
+                val timelineSpeakerCount = speakerTimeline?.turns
+                    ?.map { it.speakerId }
+                    ?.distinct()
+                    ?.size ?: 0
+
                 // 词级强制对齐：只改时间轴并按词切句，失败一律回退原字幕。
                 report(progress(49, "词级对齐中…"))
                 var aligned = usable
                 var faSegments = 0
                 var faAligned = 0
+                var speakerAwareCues = false
                 val wordAligner = MoonshineWordAligner(applicationContext)
                 try {
                     val loadMs = wordAligner.load()
@@ -300,6 +306,69 @@ class AsrSubtitleWorker(
                     aligned = fa.segments
                     faSegments = usable.size
                     faAligned = fa.alignedSegments
+
+                    // P1.5：拿到 FA 的全部词级时间戳后，先给每个词分配说话人，
+                    // 再按“换人必切”重组 cue。大区 Diarization 与 FA 本身都不改。
+                    if (fa.words.isNotEmpty()) {
+                        var cueCentroids: List<FloatArray>? = null
+                        val wordEmbeddings = if (timelineSpeakerCount == 1) {
+                            val embeddingEngine = EmbeddingEngine(DiarizationModels.get(applicationContext).embedding)
+                            val pcmFile = File(pcmPath)
+                            // cue 级 embedding 更稳，先用 5 词 cue 求出两个说话人质心。
+                            val cueVectors = fa.segments.map { seg ->
+                                val s = (seg.startMs - 100L).coerceAtLeast(0L)
+                                val d = (seg.endMs - seg.startMs + 200L).coerceAtLeast(200L)
+                                embeddingEngine.embed(Pcm16Mono.readFloat(pcmFile, s, d))
+                            }
+                            if (cueVectors.size >= 4) {
+                                var idx = 0
+                                val use = CueSpeakerSplitter.split(
+                                    cues = fa.segments.map { CueSpeakerSplitter.CueAudio(it.startMs, it.endMs) },
+                                    source = CueSpeakerSplitter.EmbeddingSource { _, _ -> cueVectors[idx++] },
+                                )
+                                if (use != null && use.distinct().size == 2) {
+                                    cueCentroids = (0 until 2).map { j ->
+                                        val members = cueVectors.filterIndexed { i, _ -> use[i] == j }
+                                        val sum = FloatArray(members[0].size) { v ->
+                                            members.sumOf { it[v].toDouble() }.toFloat()
+                                        }
+                                        val norm = kotlin.math.sqrt(sum.sumOf { (it * it).toDouble() }).toFloat()
+                                        if (norm > 1e-8f) sum.map { it / norm }.toFloatArray() else sum
+                                    }
+                                }
+                            }
+                            fa.words.map { w ->
+                                val s = (w.startMs - 100L).coerceAtLeast(0L)
+                                val d = (w.endMs - w.startMs + 200L).coerceAtLeast(200L)
+                                embeddingEngine.embed(Pcm16Mono.readFloat(pcmFile, s, d))
+                            }
+                        } else {
+                            null
+                        }
+                        val labels = WordSpeakerAssigner.assign(
+                            words = fa.words,
+                            timeline = speakerTimeline,
+                            embeddings = wordEmbeddings,
+                            centroids = cueCentroids,
+                        )
+                        if (labels != null) {
+                            val rebuilt = SpeakerAwareCueBuilder.build(
+                                fa.words.mapIndexed { i, w ->
+                                    SpeakerAwareCueBuilder.SpeakerWord(w, labels[i])
+                                },
+                            )
+                            if (rebuilt.isNotEmpty()) {
+                                aligned = rebuilt
+                                speakerAwareCues = true
+                                diag("word speaker split cues=${rebuilt.size} speakers=${labels.distinct().size}")
+                                AsrPerfLog.stage(
+                                    applicationContext, perfT0, "wordSpeakerSplitDone",
+                                    "words=${fa.words.size} cues=${rebuilt.size}",
+                                )
+                            }
+                        }
+                    }
+
                     diag("fa loadMs=$loadMs alignMs=${fa.elapsedMs} aligned=${fa.alignedSegments}/${usable.size} words=${fa.wordCount} cues=${aligned.size}")
                     AsrPerfLog.stage(
                         applicationContext, perfT0, "forcedAlignmentDone",
@@ -319,9 +388,11 @@ class AsrSubtitleWorker(
 
                 // FA 逐段对齐，失败段整段回退会留下 17~20 词超长 cue（多句合并），
                 // 这里按词数兜底切分；FA 成功段已 ≤5 词不受影响。
-                val beforeLongSplit = aligned.size
-                aligned = AsrLongCueSplit.apply(aligned, silences)
-                diag("long cue split $beforeLongSplit -> ${aligned.size}")
+                if (!speakerAwareCues) {
+                    val beforeLongSplit = aligned.size
+                    aligned = AsrLongCueSplit.apply(aligned, silences)
+                    diag("long cue split $beforeLongSplit -> ${aligned.size}")
+                }
 
                 // 真机实测 Moonshine 分段起点系统性偏早 ~210ms，整体后移使字幕与语音对齐。
                 val shifted = AsrTimingShift.apply(
@@ -361,18 +432,15 @@ class AsrSubtitleWorker(
                         en = en,
                         raw = listOf(en, zh).filter { it.isNotBlank() }.joinToString("\n"),
                         source = SOURCE_ASR,
+                        speakerId = segment.speakerId,
                     )
                 }
                 // 兜底：短片上两个说话人声学特征接近时，segmentation 会把他们
                 // 粘成同一个 powerset class。此时 diarization 只报 1 人，整段
                 // cue 都会被贴成 S1。只在“只有 1 个 speaker”时启用 cue 级
                 // embedding + 强制 K=2，绝不影响 bro 这类已识别出多人的长片。
-                val timelineSpeakerCount = speakerTimeline?.turns
-                    ?.map { it.speakerId }
-                    ?.distinct()
-                    ?.size ?: 0
                 var forcedLabels: IntArray? = null
-                if (timelineSpeakerCount == 1 && baseCues.size >= CueSpeakerSplitter.Config().minCues) {
+                if (!speakerAwareCues && timelineSpeakerCount == 1 && baseCues.size >= CueSpeakerSplitter.Config().minCues) {
                     try {
                         val embeddingEngine = EmbeddingEngine(DiarizationModels.get(applicationContext).embedding)
                         val offset = SpeakerLabelAligner.DEFAULT_TIMING_OFFSET_MS
@@ -393,13 +461,18 @@ class AsrSubtitleWorker(
 
                 // 策略 C 合流点：整句字幕不切，只把 Diarization 时间线贴到 cue 上。
                 report(progress(99, "标注说话人…"))
-                val alignedLabels = SpeakerLabelAligner.align(
-                    cues = baseCues,
-                    timeline = speakerTimeline,
-                    config = SpeakerLabelAligner.Config(
-                        timingOffsetMs = SpeakerLabelAligner.DEFAULT_TIMING_OFFSET_MS,
-                    ),
-                )
+                val alignedLabels = if (speakerAwareCues) {
+                    // 词级路径已给出逐词说话人和换人必切 cue，无需再按时间线二次贴标。
+                    baseCues.map { SpeakerLabelAligner.LabeledCue(it, it.speakerId, 1f, false) }
+                } else {
+                    SpeakerLabelAligner.align(
+                        cues = baseCues,
+                        timeline = speakerTimeline,
+                        config = SpeakerLabelAligner.Config(
+                            timingOffsetMs = SpeakerLabelAligner.DEFAULT_TIMING_OFFSET_MS,
+                        ),
+                    )
+                }
                 val forced = forcedLabels
                 val labeled = if (forced != null && forced.size == alignedLabels.size) {
                     alignedLabels.mapIndexed { i, l ->

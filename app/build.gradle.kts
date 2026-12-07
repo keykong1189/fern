@@ -8,12 +8,10 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-// v3.0.0：默认 release 仅 arm64-v8a（含 ARM 平板/折叠屏）。
-// x86_64 仅用于模拟器联调，显式传 -PincludeEmulatorAbi=true 才会编入。
+// x86_64 仅用于模拟器联调，显式传 -PincludeEmulatorAbi=true 才会打入 AAR 自带库。
 val includeEmulatorAbi = providers.gradleProperty("includeEmulatorAbi")
     .map { it.toBoolean() }
     .getOrElse(false)
-val releaseAbis = if (includeEmulatorAbi) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a")
 
 // Release 签名只从环境变量或本地 local.properties 读取；仓库内不保存任何密钥/密码。
 val localProperties = Properties().apply {
@@ -45,7 +43,6 @@ if (!releaseSigningReady) {
 android {
     namespace = "com.vidlingo.app"
     compileSdk = 34
-    ndkVersion = "26.3.11579264"
 
     // 仅在本机配置了签名材料时才创建 release signingConfig。
     signingConfigs {
@@ -63,15 +60,9 @@ android {
         applicationId = "com.vidlingo.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "3.5.7"
+        versionCode = 40
+        versionName = "3.6.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        externalNativeBuild {
-            cmake {
-                cppFlags += "-std=c++17"
-                abiFilters += releaseAbis
-            }
-        }
     }
 
     // v3.0.0：AAR 自带的 native 库按 ABI 过滤；任何情况下都不打 32 位库。
@@ -97,20 +88,15 @@ android {
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 
     buildFeatures {
@@ -165,6 +151,17 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.zxing.core)
+    // 唯一的本机语音识别引擎：Moonshine Base（模型随包内置）。
+    implementation(libs.moonshine.voice)
+    // 词级强制对齐：静态链接 onnxruntime，避免与 Moonshine 的 libonnxruntime.so 冲突。
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"))
+    // P1 Diarization：LiteRT (TFLite) 推理；带 libLiteRt.so，不与 Moonshine 的 libonnxruntime.so 同名。
+    // LiteRT 的 ModelProvider/ModelSelector（Play 模型交付）会拉 lifecycle 2.10 → Compose 1.9 →
+    // 要求 AGP 8.6+/SDK 35；我们只用 Interpreter/CompiledModel 本地模型，故排除这些传递依赖。
+    implementation(libs.litert) {
+        exclude(group = "androidx.lifecycle")
+        exclude(group = "com.google.android.play")
+    }
 
     testImplementation(libs.junit)
     // 仅 JVM 单测使用真实 org.json；运行时仍用 Android framework 实现，不进 APK

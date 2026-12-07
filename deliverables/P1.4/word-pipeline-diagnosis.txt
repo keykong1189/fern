@@ -1,0 +1,11 @@
+words 233
+agreement (0, 1) 58.4% counts [91, 142]
+agreement (1, 0) 0.9% counts [142, 91]
+gt counts [0, 138, 95]
+
+generated cues 45
+(7851, 9471, 0, 'of ice cream were yours')
+(10021, 12835, 1, "what this birthday girl can't have a few")
+(14026, 14835, 1, 'all right')
+(31963, 34123, 1, 'all right then to the cutest prettiest')
+(58229, 58509, 1, 'what')
