@@ -352,6 +352,12 @@ class AsrSubtitleWorker(
                             embeddings = wordEmbeddings,
                             centroids = cueCentroids,
                         )
+                        if (cueCentroids == null) {
+                            diag("word speaker split skipped: cue centroids unavailable")
+                        }
+                        if (labels == null) {
+                            diag("word speaker split skipped: assigner returned null")
+                        }
                         if (labels != null) {
                             val rebuilt = SpeakerAwareCueBuilder.build(
                                 words = fa.words.mapIndexed { i, w ->
@@ -366,7 +372,8 @@ class AsrSubtitleWorker(
                                     built
                                 }
                             }
-                            if (rebuilt.isNotEmpty()) {
+                            val oneWordCues = rebuilt.count { it.text.split(' ').size == 1 }
+                            if (rebuilt.isNotEmpty() && oneWordCues * 5 <= rebuilt.size) {
                                 aligned = rebuilt
                                 speakerAwareCues = true
                                 diag("word speaker split cues=${rebuilt.size} speakers=${labels.distinct().size}")
@@ -374,6 +381,8 @@ class AsrSubtitleWorker(
                                     applicationContext, perfT0, "wordSpeakerSplitDone",
                                     "words=${fa.words.size} cues=${rebuilt.size}",
                                 )
+                            } else {
+                                diag("word speaker split rejected: oneWordCues=$oneWordCues/${rebuilt.size}")
                             }
                         }
                     }

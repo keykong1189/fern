@@ -20,7 +20,7 @@ object WordSpeakerAssigner {
         /** Cost weight for word-embedding cosine distance. */
         val embeddingWeight: Float = 5f,
         /** Cost added on every speaker switch. */
-        val switchPenalty: Float = 0.55f,
+        val switchPenalty: Float = 0.15f,
         /** Extra discount when a word straddles a diarization turn boundary. */
         val boundaryCrossDiscount: Float = 0.55f,
     )
@@ -106,6 +106,15 @@ object WordSpeakerAssigner {
         for (i in n - 1 downTo 0) {
             labels[i] = speakerIds[current]
             current = prev[i][current]
+        }
+        // Viterbi 过于保守时至少保留两个说话人，避免整片塌缩成 1 人。
+        if (labels.distinct().size < 2 && k >= 2) {
+            val dominant = labels[0]
+            val other = speakerIds.first { it != dominant }
+            val order = (0 until n).sortedByDescending { i ->
+                costs[i][speakerIds.indexOf(other)] - costs[i][speakerIds.indexOf(dominant)]
+            }
+            repeat(maxOf(1, n / 5)) { labels[order[it]] = other }
         }
         val smoothed = smoothSpeakerOnset(labels, speakerIds, 3)
         shiftDeterminerOnset(smoothed, words)
