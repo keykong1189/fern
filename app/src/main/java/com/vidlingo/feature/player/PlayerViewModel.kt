@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class HardOcrProgress(
@@ -121,6 +122,45 @@ class PlayerViewModel @Inject constructor(
     private val _currentCue = MutableStateFlow<Cue?>(null)
     val currentCue: StateFlow<Cue?> = _currentCue.asStateFlow()
 
+    /**
+     * 逐句对齐锚点：每条记录「某句字幕应当在哪个媒体时刻出现」。
+     * 只作用于「选句用的时刻」，不修改 Cue 时间戳、不写库，
+     * 切视频或字幕重生成时清零。锚点之间做分段线性插值。
+     */
+    private val _cueAnchors = MutableStateFlow<List<com.vidlingo.core.subtitle.CueAnchor>>(emptyList())
+    val cueAnchors: StateFlow<List<com.vidlingo.core.subtitle.CueAnchor>> = _cueAnchors.asStateFlow()
+
+    /** 选句用的有效播放时刻：把锚点映射折算进时间轴，不改字幕本身。 */
+    private fun effectiveMs(positionMs: Long): Long =
+        com.vidlingo.core.subtitle.CueAlignmentPolicy.effectiveMs(positionMs, _cueAnchors.value)
+
+    /** Cue 时间 → 媒体播放时刻，供跳句 / A-B 区间使用。 */
+    private fun mediaMs(cueTimeMs: Long): Long =
+        com.vidlingo.core.subtitle.CueAlignmentPolicy.mediaMs(cueTimeMs, _cueAnchors.value)
+
+    /**
+     * 点一次对齐：[anchorCueStartMs] 是当前气泡显示的句子起点。
+     * 该句未锚定则新增；已锚定则取消该句；无当前句则全部恢复。
+     */
+    fun toggleCueAlignment(anchorCueStartMs: Long?): com.vidlingo.core.subtitle.CueAlignmentPolicy.TapResult {
+        val position = playerInstance?.currentPosition
+            ?: return com.vidlingo.core.subtitle.CueAlignmentPolicy.TapResult.NOOP
+        val (next, result) = com.vidlingo.core.subtitle.CueAlignmentPolicy.tap(
+            _cueAnchors.value, anchorCueStartMs, position,
+        )
+        _cueAnchors.value = next
+        // 立刻重选当前句，避免等下一帧才刷新气泡。
+        tick()
+        return result
+    }
+
+    /** 播放工具里的「恢复全部对齐」。 */
+    fun resetCueAlignment() = clearCueAlignment()
+
+    private fun clearCueAlignment() {
+        _cueAnchors.value = emptyList()
+    }
+
     private val _loopRange = MutableStateFlow<LoopRange?>(null)
     val loopRange: StateFlow<LoopRange?> = _loopRange.asStateFlow()
 
@@ -159,6 +199,8 @@ class PlayerViewModel @Inject constructor(
     val hardOcrProgress: StateFlow<HardOcrProgress?> = _hardOcrProgress.asStateFlow()
     /** 上次识别进度推进的时间戳；用于 30 秒无进展超时判定。 */
     private var hardOcrLastProgressAt: Long = 0L
+    /** OCR 成功后只自动跳到第一句一次，避免 SUCCEEDED 重复发射把用户画面拽回去。 */
+    private var hardOcrAutoSeeked: Boolean = false
 
     private val _currentPositionMs = MutableStateFlow(0L)
     val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
@@ -238,6 +280,13 @@ class PlayerViewModel @Inject constructor(
         player.seekTo(item.lastPositionMs.coerceAtLeast(0))
         player.playWhenReady = true
         currentMediaId = item.id
+        // 切视频必须先清掉上一条的字幕状态：下面各 load 都是异步的，
+        // 不清就会出现「新视频画面 + 旧视频字幕」的错位，直到 DB/OCR 结果回来。
+        _cues.value = emptyList()
+        _currentCue.value = null
+        clearCueAlignment()
+        _hardCues.value = emptyList()
+        _hardOcrProgress.value = null
         _contentKind.value = item.contentKind
         viewModelScope.launch(dispatchers.io) {
             _listeningMode.value = settings.listeningMode(item.id).first()
@@ -248,10 +297,14 @@ class PlayerViewModel @Inject constructor(
             _wordEntries.value = wordEntryDao.forMedia(item.id, com.vidlingo.core.text.EnglishTokenizer.TOKENIZER_VERSION)
         }
         viewModelScope.launch(dispatchers.io) {
-            settings.hardSubtitleBbox(item.id).collect { _hardSubtitleBbox.value = it }
+            settings.hardSubtitleBbox(item.id).collect {
+                if (currentMediaId == item.id) _hardSubtitleBbox.value = it
+            }
         }
         viewModelScope.launch(dispatchers.io) {
-            hardCueDao.observeForMedia(item.id).collect { _hardCues.value = it }
+            hardCueDao.observeForMedia(item.id).collect {
+                if (currentMediaId == item.id) _hardCues.value = it
+            }
         }
         viewModelScope.launch(dispatchers.io) {
             WorkManager.getInstance(context)
@@ -270,8 +323,12 @@ class PlayerViewModel @Inject constructor(
                         WorkInfo.State.CANCELLED -> com.vidlingo.core.task.TaskPhase.CANCELLED
                         // ENQUEUED/BLOCKED 尚未真正开始，按 IDLE 处理，不显示 0% 幽灵条。
                         WorkInfo.State.RUNNING ->
-                            if (com.vidlingo.core.task.TaskProgressPolicy.isTimedOut(now, hardOcrLastProgressAt))
-                                com.vidlingo.core.task.TaskPhase.TIMED_OUT
+                            if (com.vidlingo.core.task.TaskProgressPolicy.isTimedOut(
+                                    now,
+                                    hardOcrLastProgressAt,
+                                    _hardOcrProgress.value?.percent ?: 0,
+                                )
+                            ) com.vidlingo.core.task.TaskPhase.TIMED_OUT
                             else com.vidlingo.core.task.TaskPhase.RUNNING
                         else -> com.vidlingo.core.task.TaskPhase.IDLE
                     }
@@ -280,6 +337,20 @@ class PlayerViewModel @Inject constructor(
                         if (phase.isTerminal) hardSubtitleScheduler.cancel(item.id)
                         _hardOcrProgress.value = null
                         if (phase.isTerminal) hardOcrLastProgressAt = 0L
+                        // 识别成功后自动停在首句内：用户不用自己拖进度就能看到气泡。
+                        if (phase == com.vidlingo.core.task.TaskPhase.SUCCEEDED &&
+                            !hardOcrAutoSeeked && _hardCues.value.isNotEmpty()
+                        ) {
+                            hardOcrAutoSeeked = true
+                            // 必须用展示层规整后的首句：原始首条可能被 prepared() 当同起点变体过滤，
+                            // 跳到它的时间会落在气泡空档，用户看到「OCR 完成却没气泡」。
+                            val firstStart = com.vidlingo.feature.hardsubtitle.HardCueDisplay
+                                .asCues(_hardCues.value).firstOrNull()?.startMs
+                            // WorkManager flow 跑在 IO；ExoPlayer 必须在主线程访问，否则崩溃。
+                            if (firstStart != null) {
+                                withContext(dispatchers.main) { seekTo(firstStart + 100L) }
+                            }
+                        }
                         // v3.5.4：识别失败/超时自动清框，红色框不会永久粘在画面上。
                         if (phase == com.vidlingo.core.task.TaskPhase.FAILED ||
                             phase == com.vidlingo.core.task.TaskPhase.TIMED_OUT
@@ -289,7 +360,8 @@ class PlayerViewModel @Inject constructor(
                         return@collect
                     }
                     val percent = runningInfo.progress.getInt(HardSubtitleWorker.PROGRESS, 0)
-                    if (percent > (_hardOcrProgress.value?.percent ?: -1)) hardOcrLastProgressAt = now
+                    // 同一百分比期间（尤其 100% 收尾）也要刷新心跳，否则 30s 后会被误判卡死。
+                    if (percent >= (_hardOcrProgress.value?.percent ?: -1)) hardOcrLastProgressAt = now
                     _hardOcrProgress.value = HardOcrProgress(
                         percent = percent,
                         running = true,
@@ -306,7 +378,11 @@ class PlayerViewModel @Inject constructor(
                 val current = _hardOcrProgress.value
                 val mediaId = currentMediaId
                 if (current?.phase == com.vidlingo.core.task.TaskPhase.RUNNING && mediaId != null &&
-                    com.vidlingo.core.task.TaskProgressPolicy.isTimedOut(System.currentTimeMillis(), hardOcrLastProgressAt)
+                    com.vidlingo.core.task.TaskProgressPolicy.isTimedOut(
+                        System.currentTimeMillis(),
+                        hardOcrLastProgressAt,
+                        current.percent,
+                    )
                 ) {
                     hardSubtitleScheduler.cancel(mediaId)
                     _hardOcrProgress.value = null
@@ -331,7 +407,10 @@ class PlayerViewModel @Inject constructor(
     private fun loadCuesFromDb(mediaId: String) {
         viewModelScope.launch(dispatchers.io) {
             val dbCues = analysisRepository.cuesForMedia(mediaId)
+            // 切视频后旧协程可能才返回，不能让它把旧字幕写回新视频。
+            if (currentMediaId != mediaId) return@launch
             Log.d(TAG, "loadCuesFromDb mediaId=$mediaId count=${dbCues.size}")
+            clearCueAlignment()
             _cues.value = dbCues.map { entity ->
                 com.vidlingo.core.subtitle.Cue(
                     startMs = entity.startMs,
@@ -339,6 +418,7 @@ class PlayerViewModel @Inject constructor(
                     zh = entity.zh,
                     en = entity.en,
                     raw = entity.raw,
+                    speakerId = entity.speakerId,
                 )
             }
         }
@@ -350,14 +430,14 @@ class PlayerViewModel @Inject constructor(
             val parsed = runCatching {
                 SubtitleParser.parse(displayName, SafUtils.readText(context, uri))
             }.getOrNull()
+            val id = currentMediaId ?: return@launch
             if (parsed != null) {
+                clearCueAlignment()
                 _cues.value = parsed
-                currentMediaId?.let { id ->
-                    mediaRepository.updateSubtitle(id, uri.toString())
-                    analysisRepository.saveCues(id, parsed)
-                    analysisScheduler.enqueue(id)
-                    observeBatchProgress(id)
-                }
+                mediaRepository.updateSubtitle(id, uri.toString())
+                analysisRepository.saveCues(id, parsed)
+                analysisScheduler.enqueue(id)
+                observeBatchProgress(id)
             }
         }
     }
@@ -413,7 +493,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun replayCurrentCue() {
-        _currentCue.value?.let { playerInstance?.seekTo(it.startMs) }
+        _currentCue.value?.let { playerInstance?.seekTo(mediaMs(it.startMs)) }
+    }
+
+    /** 列表点句跳转：把 Cue 时间换算回媒体时刻，保证对齐后点哪句跳哪句。 */
+    fun seekToCue(cueStartMs: Long) {
+        seekTo(mediaMs(cueStartMs))
     }
 
     fun setSpeed(value: Float) {
@@ -422,8 +507,11 @@ class PlayerViewModel @Inject constructor(
         _speed.value = coerced
     }
 
+    /** 入参为 Cue 时间（字幕时间轴），内部换算成媒体时刻；循环在媒体时间轴上生效。 */
     fun setLoop(aMs: Long, bMs: Long) {
-        _loopRange.value = if (bMs > aMs) LoopRange(aMs, bMs) else null
+        val a = mediaMs(aMs)
+        val b = mediaMs(bMs)
+        _loopRange.value = if (b > a) LoopRange(a, b) else null
     }
 
     fun clearLoop() {
@@ -464,6 +552,28 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch(dispatchers.io) { hardCueDao.deleteForMedia(id) }
     }
 
+    /** 清除本机语音识别字幕（source=ASR），保留外挂字幕与硬字幕 OCR；删完立即刷新列表。 */
+    fun clearAsrCues(onDone: (Boolean) -> Unit = {}) {
+        val id = currentMediaId ?: run { onDone(false); return }
+        viewModelScope.launch(dispatchers.io) {
+            analysisRepository.deleteAsrCues(id)
+            val dbCues = analysisRepository.cuesForMedia(id)
+            clearCueAlignment()
+            _cues.value = dbCues.map { entity ->
+                com.vidlingo.core.subtitle.Cue(
+                    startMs = entity.startMs,
+                    endMs = entity.endMs,
+                    zh = entity.zh,
+                    en = entity.en,
+                    raw = entity.raw,
+                    speakerId = entity.speakerId,
+                )
+            }
+            _currentCue.value = null
+            onDone(dbCues.isNotEmpty())
+        }
+    }
+
     /** 自动定位：多帧全画面 OCR → 覆盖全部字幕的框 → 直接开始识别。 */
     fun autoDetectHardSubtitle(mediaId: String) {
         viewModelScope.launch(dispatchers.io) {
@@ -494,6 +604,7 @@ class PlayerViewModel @Inject constructor(
 
     fun startHardSubtitleOcr() {
         val id = currentMediaId ?: return
+        hardOcrAutoSeeked = false
         hardOcrLastProgressAt = System.currentTimeMillis()
         _hardOcrProgress.value = HardOcrProgress(
             percent = 0, running = true, phase = com.vidlingo.core.task.TaskPhase.RUNNING,
@@ -506,34 +617,56 @@ class PlayerViewModel @Inject constructor(
         currentMediaId?.let { hardSubtitleScheduler.cancel(it) }
         _hardOcrProgress.value = null
         hardOcrLastProgressAt = 0L
+        hardOcrAutoSeeked = false
     }
+
+    /** 当前实际用于显示的句子列表：常规字幕为空时回退硬字幕 OCR，保证气泡/跳句同源。 */
+    private fun activeCues(): List<com.vidlingo.core.subtitle.Cue> =
+        _cues.value.ifEmpty { com.vidlingo.feature.hardsubtitle.HardCueDisplay.asCues(_hardCues.value) }
 
     /** 盲听「下一句」：跳到当前 cue 之后的下一条 start；没有则不动。 */
     fun nextCue() {
         val player = playerInstance ?: return
-        val next = _cues.value.firstOrNull { it.startMs > player.currentPosition + 50L } ?: return
-        player.seekTo(next.startMs)
+        val effective = effectiveMs(player.currentPosition)
+        val next = activeCues().firstOrNull { it.startMs > effective + 50L } ?: return
+        player.seekTo(mediaMs(next.startMs))
     }
 
     /** 播放页悬浮小图标：跳到当前 cue 之前一条的 start；没有则回到 0。 */
     fun previousCue() {
         val player = playerInstance ?: return
-        val previous = _cues.value.lastOrNull { it.startMs < player.currentPosition - 200L }
-        player.seekTo(previous?.startMs ?: 0L)
+        val effective = effectiveMs(player.currentPosition)
+        val previous = activeCues().lastOrNull { it.startMs < effective - 200L }
+        player.seekTo(previous?.let { mediaMs(it.startMs) } ?: 0L)
     }
 
-    /** 由 Choreographer 每帧调用；只在 cue 变化时写 state，避免逐帧重组。 */
+    /** 进度条 UI 刷新节流：60fps 全量重组会拖慢整个 App，50ms 一次足够平滑。 */
+    private var lastUiPublishAtMs = 0L
+
+    /** 由 Choreographer 每帧调用；UI 进度 50ms 节流，cue 变化时立即写 state。 */
     fun tick() {
         val player = playerInstance ?: return
         if (scrubbing) return
         val position = player.currentPosition
-        if (position != _currentPositionMs.value) _currentPositionMs.value = position
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastUiPublishAtMs >= 50L && position != _currentPositionMs.value) {
+            lastUiPublishAtMs = now
+            _currentPositionMs.value = position
+        }
         LoopUtils.nextPosition(position, _loopRange.value)?.let { player.seekTo(it) }
-        val cue = SubtitleParser.findCue(_cues.value, position)
+        val effective = effectiveMs(position)
+        // 极短 cue（如独立 "what"）至少停留 1.5s，避免一闪而过。
+        val held = _currentCue.value?.takeIf { current ->
+            current.endMs - current.startMs < MIN_SHORT_CUE_HOLD_MS &&
+                effective >= current.startMs &&
+                effective < current.startMs + MIN_SHORT_CUE_HOLD_MS
+        }
+        val cue = held ?: SubtitleParser.findCue(_cues.value, effective)
         LoopUtils.cueLoopPosition(
-            position, cue?.startMs ?: 0, cue?.endMs ?: 0,
+            position, mediaMs(cue?.startMs ?: 0), mediaMs(cue?.endMs ?: 0),
             _singleCueLoop.value && cue != null,
         )
+            // LoopUtils 返回的是换算后的媒体时刻，不要再转一次。
             ?.let { player.seekTo(it) }
         if (cue?.startMs != _currentCue.value?.startMs) _currentCue.value = cue
     }
@@ -613,5 +746,6 @@ class PlayerViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "PlayerViewModel"
+        const val MIN_SHORT_CUE_HOLD_MS = 1_500L
     }
 }

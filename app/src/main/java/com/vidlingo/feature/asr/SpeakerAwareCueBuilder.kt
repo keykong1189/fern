@@ -69,9 +69,12 @@ object SpeakerAwareCueBuilder {
             val curr = words[i]
             val speakerChanged = curr.speakerId != prev.speakerId
             val gap = curr.word.startMs - prev.word.endMs
-            val moonshineBoundary = segmentBoundaries.any { b ->
-                curr.word.startMs >= b && prev.word.endMs < b && gap > config.moonshineBoundaryGapMs
+            val onMoonshineBoundary = segmentBoundaries.any { b ->
+                curr.word.startMs >= b && prev.word.endMs < b
             }
+            // Segment 边界最高优先级：即使 gap<50ms，只要换人或已达 12 词也硬切。
+            val moonshineBoundary = onMoonshineBoundary &&
+                (gap > config.moonshineBoundaryGapMs || speakerChanged || i - start >= config.maxWords)
             val canMergeSameSpeaker = !speakerChanged &&
                 i - start < config.mergeUnderWords && mergesUsed == 0
             val pause = gap > config.pauseGapMs && !(moonshineBoundary && canMergeSameSpeaker)
@@ -95,7 +98,9 @@ object SpeakerAwareCueBuilder {
                 if (allRight) {
                     cut = i - 1
                 } else if (tooLong && !speakerChanged && !pause && !response) {
-                    val soft = (i - 1 downTo start + config.minWords).firstOrNull { idx ->
+                    // 向后看 1~2 词找最近的介词/连词；找不到就允许 13~14 词长句。
+                    val end = minOf(words.size, i + 2)
+                    val soft = (end - 1 downTo start + config.minWords).firstOrNull { idx ->
                         SOFT_BREAKS.contains(words[idx].word.text.lowercase())
                     }
                     if (soft != null) cut = soft
