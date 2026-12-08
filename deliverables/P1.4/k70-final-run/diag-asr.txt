@@ -1,0 +1,15 @@
+[11:51:13][AsrSubtitleWorker] start mediaId=k70-re-final
+[11:51:13][AsrSubtitleWorker] durationMs metadata=0 probed=91917 resolved=91917
+[11:51:13][AsrSubtitleWorker] pcm durationMs=91904 (metadata resolved=91917) cache=true
+[11:51:21][AsrSubtitleWorker] diarization timeline speakers=1 turns=3 switches=0 elapsedMs=8025 turnSpeakerCounts={0=3} turnsHead=[0,19000,S1] [19536,89357,S1] [89661,91000,S1]
+[11:51:22][AsrSubtitleWorker] moonshine loadMs=800 pcm=/data/user/0/com.vidlingo.app/cache/vidlingo_asr_pcm/a19a7b897e48696590b5b9059174f667.raw
+[11:51:30][AsrSubtitleWorker] moonshine transcribeMs=8109 segments=30
+[11:51:30][AsrSubtitleWorker] asr total segments=30
+[11:51:30][AsrSubtitleWorker] asr quality raw=30 filtered=30 dialogueSplit=30 split=33 usable=33 pauses=1 snapped=16
+[11:54:22][AsrSubtitleWorker] word speaker split cues=63 speakers=2
+[11:54:22][AsrSubtitleWorker] fa loadMs=1234 alignMs=1047 aligned=33/33 words=233 cues=63
+[11:54:23][AsrSubtitleWorker] timing shift +100ms cues=63
+[11:54:23][AsrSubtitleWorker] asr raw starts=0,1919,3552,10816,14848,17472,19328,20640,23232,27040,31744,33056,35360,40000,41856,43584,45376,46304,49440,50635,55120,58944,59032,61271
+[11:54:23][AsrSubtitleWorker] asr stored ranges=[189,1499] [2299,5982] [5982,6431] [6731,6901] [6901,7762] [7762,9382] [10102,10432] [11006,13646] [14106,14536] [15218,15628] [15628,15918] [15918,17708] [17802,17942] [17942,18252] [18252,18712] [19668,19798] [19798,22730] [23562,24312] [24312,24512] [24512,25192] [25192,25592] [25592,25972] [25972,26571] [26840,27470]
+[11:54:23][AsrSubtitleWorker] speaker labels applied=63/63 offsetMs=-100 mixed=0
+[11:54:23][AsrSubtitleWorker] asr cues written=63

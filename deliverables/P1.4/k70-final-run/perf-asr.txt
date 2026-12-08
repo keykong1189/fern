@@ -1,0 +1,14 @@
+===== ASR PERF =====
+start wall=2026-12-08 11:51:13 t0=785500098
+mediaId=k70-re-final videoDurationMs=91917 model=moonshine-base
+stage decodeDone t+68ms pcmDurationMs=91904 cache=hit
+stage diarizationDone t+8270ms speakers=1 turns=3 elapsedMs=8196
+stage modelLoaded t+9083ms mode=moonshine loadMs=800
+stage recognitionDone t+17272ms segments=30
+stage boundaryDone t+17405ms pauses=1 snapped=16 usable=33
+stage wordSpeakerSplitDone t+189297ms words=233 cues=63
+stage forcedAlignmentDone t+189298ms loadMs=1234 alignMs=1047 aligned=33/33 cues=63
+stage speakerLabelDone t+189608ms labeled=63 cues=63 offsetMs=-100
+stage translationDone t+189640ms cues=63
+SUMMARY audioMs=91904 totalMs=189641 decodeMs=67 loadMs=813 recognizeMs=8140 postMs=183 alignMs=172093 translateMs=88 writeMs=54 rtfTotal=2.0635 rtfMoonshine=0.0882 speedX=0.48 cues=63 faSegments=33 faAligned=33
+FINISH totalMs=189645 cues=63 segments=30 failedChunks=0

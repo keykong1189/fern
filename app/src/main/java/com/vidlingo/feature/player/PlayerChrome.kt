@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -41,13 +42,10 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
@@ -79,6 +77,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.tooling.preview.Preview
+import com.vidlingo.core.ui.VidLingoTheme
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vidlingo.core.subtitle.Cue
+import com.vidlingo.core.subtitle.SpeakerLabelFormat
 import com.vidlingo.core.ui.compactHit
 import com.vidlingo.core.ui.pressScale
 import com.vidlingo.core.text.SubtitleTextLayout
@@ -157,8 +158,8 @@ fun PlayerTopOverlay(
 }
 
 /**
- * 悬浮字幕气泡：序号 + ⋮ + 双语，贴在视频画面底部。
- * 文字点击走原有 AI 分析 / 挖空揭示链路；⋮ 呼出工具表。
+ * 悬浮字幕气泡：序号 + 双语，贴在视频画面底部。
+ * 文字点击走原有 AI 分析 / 挖空揭示链路；播放工具统一由右上角 ☰ 进入。
  */
 @Composable
 fun BoxScope.FloatingCueBubble(
@@ -173,7 +174,6 @@ fun BoxScope.FloatingCueBubble(
     /** v3.4.1：点具体英文单词 → 轻量词义浮层；不传时点文字仍走完整分析。 */
     onWordClick: ((String) -> Unit)? = null,
     onAi: () -> Unit,
-    onMore: () -> Unit,
 ) {
     if (!visible || cue == null) return
     val display = remember(maskMode, cue) { SubtitleMasks.apply(maskMode, cue) }
@@ -203,7 +203,8 @@ fun BoxScope.FloatingCueBubble(
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, bottom = bottomPadding)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xC4000000)),
+            // 旧版 0xC4 黑底偏实，压住画面；降到 0x8F 保留文字对比度又能看到画面。
+            .background(Color(0x8F000000)),
     ) {
         Row(
             Modifier.padding(start = 12.dp, end = 28.dp, top = 4.dp, bottom = 4.dp),
@@ -215,7 +216,16 @@ fun BoxScope.FloatingCueBubble(
                 fontSize = if (compact) 10.sp else 11.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
+            SpeakerLabelFormat.prefix(cue.speakerId)?.let { label ->
+                Text(
+                    label,
+                    color = Color.White.copy(0.72f),
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Column(Modifier.weight(1f)) {
             display.en?.let { text ->
                 // v3.5.4：原文逐字符保留（数字/标点不再被分词器吃掉），只给真实单词挂 annotation；
@@ -261,37 +271,28 @@ fun BoxScope.FloatingCueBubble(
             }
         }
         }
-        // 顶部极细拖动指示线：手势只在这里响应，正文点词不受影响。
+        // 顶部极细拖动指示线：视觉只有 4dp，命中区 ≥48dp，否则手指根本点不中。
         if (onDragOffset != null) {
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(0.35f))
+                    .compactHit()
+                    .width(48.dp)
                     .pointerInput(Unit) {
                         detectVerticalDragGestures { _, dragAmount ->
                             onDragOffset(-dragAmount)
                         }
                     },
-            )
-        }
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 4.dp)
-                .size(24.dp)
-                .clickable(onClick = onMore)
-                .pressScale(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Rounded.MoreVert,
-                contentDescription = "字幕更多",
-                tint = Color.White.copy(0.8f),
-                modifier = Modifier.size(12.dp),
-            )
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(
+                    Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(0.35f)),
+                )
+            }
         }
     }
 }
@@ -312,7 +313,6 @@ fun PlayerControlDeck(
     onPrev: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
-    onSettings: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onScrubStart: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
@@ -330,6 +330,9 @@ fun PlayerControlDeck(
     overheadNotice: (@Composable () -> Unit)? = null,
     currentMask: MaskMode = MaskMode.NONE,
     onMaskSelect: (MaskMode) -> Unit = {},
+    /** 首行常驻「对齐字幕」入口（替换原设置按钮）；用户只在读到不准那句时点一次。 */
+    onAlign: () -> Unit = {},
+    alignActive: Boolean = false,
 ) {
     var maskMenuExpanded by remember { mutableStateOf(false) }
     Column(
@@ -369,7 +372,7 @@ fun PlayerControlDeck(
                 )
             }
             DeckIcon(Icons.Rounded.SkipNext, "下一句", onNext)
-            DeckIcon(Icons.Rounded.Settings, "设置", onSettings)
+            DeckIcon(Icons.Rounded.AutoFixHigh, "对齐字幕", onAlign, active = alignActive)
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -481,15 +484,16 @@ fun PlayerControlDeck(
 }
 
 @Composable
-private fun DeckIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun DeckIcon(icon: ImageVector, label: String, onClick: () -> Unit, active: Boolean = false) {
+    val tint = if (active) ChromeGreen else ChromeLight
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier.compactHit().clickable(onClick = onClick).pressScale().padding(vertical = 2.dp),
     ) {
-        Icon(icon, contentDescription = label, tint = ChromeLight, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.height(2.dp))
-        Text(label, color = ChromeMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = tint, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -505,7 +509,7 @@ private fun DeckTool(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = modifier.compactHit().clickable(onClick = onClick).padding(vertical = 2.dp),
+        modifier = modifier.compactHit().clickable(onClick = onClick).pressScale().padding(vertical = 2.dp),
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
         Spacer(Modifier.height(2.dp))
@@ -514,8 +518,8 @@ private fun DeckTool(
 }
 
 /**
- * v3.5 视频下方横滑快捷栏。
- * 自动滚动 / 自动分段 / 编辑已收进「更多 → 高级设置」，这里只留高频动作。
+ * 视频下方横滑快捷栏：只留高频动作。
+ * 播放工具（含原「更多 → 高级设置」）统一由右上角 ☰ 进入。
  */
 @Composable
 fun PlayerQuickActionRow(
@@ -523,7 +527,6 @@ fun PlayerQuickActionRow(
     onExplain: () -> Unit,
     onVocabulary: () -> Unit,
     onSearch: () -> Unit,
-    onMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -539,7 +542,6 @@ fun PlayerQuickActionRow(
         QuickChip(Icons.Rounded.AutoAwesome, "讲解", onExplain)
         QuickChip(Icons.Rounded.MenuBook, "词汇", onVocabulary)
         QuickChip(Icons.Rounded.Search, "查找", onSearch)
-        QuickChip(Icons.Rounded.MoreHoriz, "更多", onMore)
     }
 }
 
@@ -684,5 +686,43 @@ fun CueSearchSheetContent(
                 }
             }
         }
+    }
+}
+
+@Preview(widthDp = 390, showBackground = true)
+@Composable
+private fun PlayerAlignButtonPreview() = PlayerAlignDeckPreview(active = false)
+
+@Preview(widthDp = 390, showBackground = true)
+@Composable
+private fun PlayerAlignButtonActivePreview() = PlayerAlignDeckPreview(active = true)
+
+@Composable
+private fun PlayerAlignDeckPreview(active: Boolean) {
+    VidLingoTheme {
+        PlayerControlDeck(
+            currentMs = 12_340L,
+            durationMs = 91_900L,
+            isPlaying = false,
+            speed = 1f,
+            singleCueLoop = false,
+            abLoopActive = false,
+            onRecord = {},
+            onPrev = {},
+            onTogglePlay = {},
+            onNext = {},
+            onSeekTo = {},
+            onScrubStart = {},
+            onScrubEnd = {},
+            onSingleCueLoop = {},
+            onAbLoop = {},
+            onSkipBlank = {},
+            onSubtitleMode = {},
+            onMask = {},
+            onSpeed = {},
+            compactTools = true,
+            onAlign = {},
+            alignActive = active,
+        )
     }
 }
