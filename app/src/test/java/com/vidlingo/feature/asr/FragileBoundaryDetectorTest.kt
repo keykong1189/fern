@@ -35,6 +35,15 @@ class FragileBoundaryDetectorTest {
     }
 
     @Test
+    fun `phrase introducers never end a cue`() {
+        // 短语防雷：part of / let the / kind of 的第一个词不能作句尾
+        assertTrue(FragileBoundaryDetector.isFragile("Part", "Of"))
+        assertTrue(FragileBoundaryDetector.isFragile("let", "The"))
+        assertTrue(FragileBoundaryDetector.isFragile("let", "The"))
+        assertTrue(FragileBoundaryDetector.isFragile("kind", "of"))
+    }
+
+    @Test
     fun `fragile only when right side is a content word`() {
         assertTrue(FragileBoundaryDetector.isFragile("two", "tubs"))
         assertTrue(FragileBoundaryDetector.isFragile("a", "beautiful"))

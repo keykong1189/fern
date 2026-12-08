@@ -536,8 +536,12 @@ class AsrSubtitleWorker(
                     "labeled=$labeledCount cues=${labeled.size} offsetMs=${SpeakerLabelAligner.DEFAULT_TIMING_OFFSET_MS}",
                 )
                 // 标点模型输出规整：句号后单字母降级为逗号、非句首强制小写后重做首字母大写。
-                val cues = labeled.map { l ->
+                val cleaned = labeled.map { l ->
                     l.copy(cue = l.cue.copy(en = PunctuationNormalizer.clean(l.cue.en))).toCueEntity()
+                }
+                val cues = CueDeduplicator.dedupeEntities(cleaned)
+                if (cues.size != cleaned.size) {
+                    diag("adjacent duplicate cues merged: ${cleaned.size} -> ${cues.size}")
                 }
                 ep.cueDao().deleteForMediaAndSource(mediaId, SOURCE_ASR)
                 if (cues.isNotEmpty()) ep.cueDao().insertAll(cues)

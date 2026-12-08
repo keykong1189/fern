@@ -46,6 +46,9 @@ object FragileBoundaryDetector {
         // 不可作句尾的程度副词 / 连接副词（very good / just went / only one）
         addAll("very just only really quite so too also still even almost already".split(' '))
         addAll("never always often sometimes usually again once well".split(' '))
+        // 使役/短语引导词：part of / let the / kind of / sort of 等高频组合的
+        // 第一个词绝不能作句尾（Don't let | The bed、Part | Of the whole day）。
+        addAll("part let kind sort half couple lot lots plenty back front instead".split(' '))
         // 数词词根（配合词形规则覆盖 twenty-one / first 等派生形式）
         addAll(
             "one two three four five six seven eight nine ten eleven twelve thirteen".split(' ') +
@@ -81,7 +84,7 @@ object FragileBoundaryDetector {
 
     /** 该词能否独立作句尾。false = 脆弱，切断后会产生悬置感。 */
     fun canEndCue(text: String): Boolean {
-        val w = plain(text)
+        val w = plain(text).split(' ').lastOrNull().orEmpty()
         if (w.isEmpty()) return true
         if (w in NON_FINAL_WORDS) return false
         if (isNumeralForm(w)) return false
@@ -98,5 +101,24 @@ object FragileBoundaryDetector {
             return r.isNotEmpty() && r.first().isLetterOrDigit()
         }
         return false
+    }
+
+    /** 是否为封闭虚词（介词/冠词/助动词/代词等）。供标点清洗复用同一词库。 */
+    fun isFunctionWord(text: String): Boolean = !canEndCue(text)
+
+    /** 句尾可删的词类：介词 / 冠词 / 助动词（不含代词，代词作句尾如 "me" 是合法的）。 */
+    private val DROPPABLE_AT_END = setOf(
+        "a", "an", "the", "to", "of", "for", "in", "on", "at", "with", "by", "from",
+        "about", "into", "over", "under", "before", "after", "between", "during",
+        "through", "without", "within", "upon", "near", "as",
+        "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+        "do", "does", "did", "can", "could", "will", "would", "shall", "should",
+        "may", "might", "must",
+    )
+
+    /** 句尾是否为可删的介词/冠词/助动词（用于标点清洗）。 */
+    fun isDroppableAtEnd(text: String): Boolean {
+        val w = plain(text).split(' ').lastOrNull().orEmpty()
+        return w in DROPPABLE_AT_END
     }
 }
