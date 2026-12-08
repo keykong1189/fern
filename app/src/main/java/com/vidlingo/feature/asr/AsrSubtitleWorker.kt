@@ -310,6 +310,20 @@ class AsrSubtitleWorker(
                     // P1.5：拿到 FA 的全部词级时间戳后，先给每个词分配说话人，
                     // 再按“换人必切”重组 cue。大区 Diarization 与 FA 本身都不改。
                     if (fa.words.isNotEmpty()) {
+                        // 端侧 7.2MB 标点模型：先恢复句子边界，再让标点成为最高优先级断句点。
+                        val punctuated = try {
+                            SherpaPunctuation(applicationContext).use { engine ->
+                                engine.addPunctuation(fa.words.joinToString(" ") { it.text })
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "punctuation failed, using raw words", t)
+                            diag("punctuation skipped: ${t.message ?: t.javaClass.simpleName}")
+                            ""
+                        }
+                        val punctResult = PunctuationCueSplitter.apply(fa.words, punctuated)
+                        val words = punctResult.words
+                        diag("punctuation breaks=${punctResult.breaks.size} words=${words.size}")
+
                         var cueCentroids: List<FloatArray>? = null
                         var cueVectors: List<FloatArray> = emptyList()
                         val wordEmbeddings = if (timelineSpeakerCount == 1) {
@@ -338,7 +352,7 @@ class AsrSubtitleWorker(
                                     }
                                 }
                             }
-                            fa.words.map { w ->
+                            words.map { w ->
                                 val s = (w.startMs - 100L).coerceAtLeast(0L)
                                 val d = (w.endMs - w.startMs + 200L).coerceAtLeast(200L)
                                 embeddingEngine.embed(Pcm16Mono.readFloat(pcmFile, s, d))
@@ -347,7 +361,7 @@ class AsrSubtitleWorker(
                             null
                         }
                         val labels = WordSpeakerAssigner.assign(
-                            words = fa.words,
+                            words = words,
                             timeline = speakerTimeline,
                             embeddings = wordEmbeddings,
                             centroids = cueCentroids,
@@ -360,20 +374,31 @@ class AsrSubtitleWorker(
                         }
                         if (labels != null) {
                             val rebuilt = SpeakerAwareCueBuilder.build(
-                                words = fa.words.mapIndexed { i, w ->
+                                words = words.mapIndexed { i, w ->
                                     SpeakerAwareCueBuilder.SpeakerWord(w, labels[i])
                                 },
                                 segmentBoundaries = usable.map { it.startMs },
+                                punctuationBreaks = punctResult.breaks,
                             ).let { built ->
-                                val centers = cueCentroids
-                                if (centers != null && cueVectors.size == built.size) {
-                                    CueSpeakerReassigner.reassign(built, cueVectors, centers)
-                                } else {
-                                    built
+                                val reassigned = run {
+                                    val centers = cueCentroids
+                                    if (centers != null && cueVectors.size == built.size) {
+                                        CueSpeakerReassigner.reassign(built, cueVectors, centers)
+                                    } else {
+                                        built
+                                    }
                                 }
+                                // P1.5: 吸收 segment 边界/标点/换人叠加产生的 1~2 词碎片，
+                                // 避免整条词级路径被 badCues 兜底拒绝。
+                                CueFragmentMerger.merge(reassigned)
                             }
-                            val oneWordCues = rebuilt.count { it.text.split(' ').size == 1 }
-                            if (rebuilt.isNotEmpty() && oneWordCues * 5 <= rebuilt.size) {
+                            // 允许 3~4 词短句；只拒绝大量 1~2 词碎片，且回应词不算碎片。
+                            val responseWords = setOf("what", "oh", "well", "yes", "no", "all", "right", "okay")
+                            val badCues = rebuilt.count { c ->
+                                val ts = c.text.split(' ')
+                                ts.size <= 2 && ts.none { it.lowercase() in responseWords }
+                            }
+                            if (rebuilt.isNotEmpty() && badCues * 3 <= rebuilt.size) {
                                 aligned = rebuilt
                                 speakerAwareCues = true
                                 diag("word speaker split cues=${rebuilt.size} speakers=${labels.distinct().size}")
@@ -382,7 +407,7 @@ class AsrSubtitleWorker(
                                     "words=${fa.words.size} cues=${rebuilt.size}",
                                 )
                             } else {
-                                diag("word speaker split rejected: oneWordCues=$oneWordCues/${rebuilt.size}")
+                                diag("word speaker split rejected: badCues=$badCues/${rebuilt.size}")
                             }
                         }
                     }
@@ -510,7 +535,10 @@ class AsrSubtitleWorker(
                     applicationContext, perfT0, "speakerLabelDone",
                     "labeled=$labeledCount cues=${labeled.size} offsetMs=${SpeakerLabelAligner.DEFAULT_TIMING_OFFSET_MS}",
                 )
-                val cues = labeled.map { it.toCueEntity() }
+                // 标点模型输出规整：句号后单字母降级为逗号、非句首强制小写后重做首字母大写。
+                val cues = labeled.map { l ->
+                    l.copy(cue = l.cue.copy(en = PunctuationNormalizer.clean(l.cue.en))).toCueEntity()
+                }
                 ep.cueDao().deleteForMediaAndSource(mediaId, SOURCE_ASR)
                 if (cues.isNotEmpty()) ep.cueDao().insertAll(cues)
                 diag("asr cues written=${cues.size}")

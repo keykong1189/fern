@@ -1845,9 +1845,8 @@ private fun CurrentSentencePanel(
                     modifier = Modifier.clickable(onClick = onGenerate).pressScale(),
                 )
             } else {
-                val speaker = com.vidlingo.core.subtitle.SpeakerLabelFormat.prefix(cue.speakerId)
                 Text(
-                    if (speaker.isNullOrEmpty()) cue.en else "$speaker ${cue.en}",
+                    cue.en,
                     fontSize = 14.sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
@@ -2133,10 +2132,7 @@ private fun LearningPanel(
             textAlign = TextAlign.Center,
         )
         Text(
-            cue?.let { c ->
-                com.vidlingo.core.subtitle.SpeakerLabelFormat.prefix(c.speakerId)
-                    ?.let { "$it ${c.en}" } ?: c.en
-            } ?: stringResource(R.string.no_cue),
+            cue?.en ?: stringResource(R.string.no_cue),
             color = Color.White,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.fillMaxWidth(),

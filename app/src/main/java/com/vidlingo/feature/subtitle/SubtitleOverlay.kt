@@ -3,9 +3,11 @@ package com.vidlingo.feature.subtitle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,9 +25,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vidlingo.core.subtitle.Cue
+import com.vidlingo.core.subtitle.SpeakerLabelFormat
 import com.vidlingo.core.ui.WindowSize
 import kotlinx.coroutines.delay
 
@@ -72,6 +76,7 @@ fun SubtitleOverlay(
             verticalArrangement = Arrangement.spacedBy(style.lineSpacing),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // 用户要求：字幕气泡内不显示 S1/S2；说话人仍保留在数据层与列表。
             display.zh?.let { text ->
                 SubtitleLine(
                     text = text,
@@ -111,4 +116,25 @@ private fun SubtitleLine(
         ),
         modifier = blurModifier,
     )
+}
+
+@Preview(name = "字幕气泡 - 说话人标签", showBackground = true, backgroundColor = 0xFF202020)
+@Composable
+private fun SubtitleOverlaySpeakerPreview() {
+    MaterialTheme {
+        Box(modifier = androidx.compose.ui.Modifier.padding(16.dp)) {
+            SubtitleOverlay(
+                cue = Cue(
+                    startMs = 1_000L,
+                    endMs = 3_500L,
+                    zh = "你在干什么？",
+                    en = "What are you doing?",
+                    raw = "What are you doing?\n你在干什么？",
+                    speakerId = 0,
+                ),
+                windowSize = WindowSize.COMPACT,
+                maskMode = MaskMode.NONE,
+            )
+        }
+    }
 }

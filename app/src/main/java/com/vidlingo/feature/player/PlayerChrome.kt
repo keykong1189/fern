@@ -217,15 +217,7 @@ fun BoxScope.FloatingCueBubble(
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.width(6.dp))
-            SpeakerLabelFormat.prefix(cue.speakerId)?.let { label ->
-                Text(
-                    label,
-                    color = Color.White.copy(0.72f),
-                    fontSize = if (compact) 10.sp else 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.width(6.dp))
-            }
+            // 用户要求：气泡内不显示 S1/S2，说话人信息仍保留在数据层与字幕列表。
             Column(Modifier.weight(1f)) {
             display.en?.let { text ->
                 // v3.5.4：原文逐字符保留（数字/标点不再被分词器吃掉），只给真实单词挂 annotation；
