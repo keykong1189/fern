@@ -32,4 +32,5 @@
 ## 4. 状态
 
 - Release 已构建签名归档
-- Git 提交/推送：见本次 commit
+- Git 提交：`8073411`（最小改动集 16 文件，源码 + 报告，不含大文件）
+- Git 推送：**失败**——代理 502 / schannel 错误，待网络恢复后 `git push origin main`
