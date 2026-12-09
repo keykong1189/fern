@@ -60,8 +60,8 @@ android {
         applicationId = "com.vidlingo.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 45
-        versionName = "3.8.5"
+        versionCode = 46
+        versionName = "3.8.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
