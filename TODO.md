@@ -1,8 +1,9 @@
 # VidLingo TODO — 已结项归档
 
-> **新任务窗口先读 `deliverables/HANDOFF-P1-COMPLETE.md`**（P1 阶段完成总览，2026-12-08）。
-> 当前 v3.7.2 / code43 已发版并推送，584/584 单测，K70 真机双视频零怪异标点。
-> 以下为历史归档（v3.5.x ~ v3.7.2 的全部过程记录），按时间倒序。
+> **暂停开发后的新窗口先读 `deliverables/HANDOFF-PAUSE-2026-12-09.md`**（v3.8.6 暂停交接）。
+> P1 阶段总览见 `deliverables/HANDOFF-P1-COMPLETE.md`（2026-12-08）。
+> 当前 v3.8.6 / code46 已发版并推送，566/566 单测；GitHub Releases 已上传签名 APK。
+> 以下为历史归档（v3.5.x ~ v3.7.2 的过程记录），按时间倒序。
 
 ## 待确认：ASR 前台服务长任务（方案 A，2026-12-02）
 
