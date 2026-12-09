@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -140,6 +141,17 @@ class SettingsRepository @Inject constructor(
         context.settingsDataStore.edit { it[SUBTITLE_MASK_ALPHA] = alpha.coerceIn(0f, 0.6f) }
     }
 
+    /** v3.8.5：全局字幕延迟（毫秒），正数为字幕延后；范围 ±2s。 */
+    val cueDelayMs: Flow<Long> = context.settingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { (it[CUE_DELAY_MS] ?: 0L).coerceIn(CUE_DELAY_MIN_MS, CUE_DELAY_MAX_MS) }
+
+    suspend fun setCueDelayMs(ms: Long) {
+        context.settingsDataStore.edit {
+            it[CUE_DELAY_MS] = ms.coerceIn(CUE_DELAY_MIN_MS, CUE_DELAY_MAX_MS)
+        }
+    }
+
     /** 用户当前 CEFR 水平，A1-C2，默认 B1；用于脚本高亮阈值。 */
     val userCefrLevel: Flow<CefrLevel> = context.settingsDataStore.data
         .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
@@ -268,6 +280,9 @@ class SettingsRepository @Inject constructor(
         const val RETENTION_MIN = 0.8f
         const val RETENTION_MAX = 0.95f
         const val DEFAULT_MASK_ALPHA = 0.22f
+        const val CUE_DELAY_MIN_MS = -2_000L
+        const val CUE_DELAY_MAX_MS = 2_000L
+        val CUE_DELAY_MS = longPreferencesKey("cue_delay_ms")
         const val LISTEN_MODE_PREFIX = "listen_mode_"
         const val HARD_SUBTITLE_BBOX_PREFIX = "hard_subtitle_bbox_"
         const val ASR_KEYTERMS_PREFIX = "asr_keyterms_"

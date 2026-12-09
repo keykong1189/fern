@@ -99,6 +99,8 @@ fun SettingsScreen(
     onSubtitleFontSizeChange: (SubtitleFontSize) -> Unit = {},
     subtitleMaskAlpha: Float = 0.22f,
     onSubtitleMaskAlphaChange: (Float) -> Unit = {},
+    cueDelayMs: Long = 0L,
+    onCueDelayMsChange: (Long) -> Unit = {},
     baseUrl: String,
     onBaseUrlChange: (String) -> Unit,
     model: String,
@@ -221,6 +223,15 @@ fun SettingsScreen(
                     value = subtitleMaskAlpha,
                     onValueChange = onSubtitleMaskAlphaChange,
                     valueRange = 0f..0.6f,
+                    dark = dark,
+                )
+                SettingLabel(
+                    "全局字幕延迟 ${if (cueDelayMs >= 0) "+" else ""}${String.format(java.util.Locale.US, "%.1f", cueDelayMs / 1000f)}s",
+                )
+                SoftSlider(
+                    value = cueDelayMs / 1000f,
+                    onValueChange = { onCueDelayMsChange((it * 1000).toLong()) },
+                    valueRange = -2f..2f,
                     dark = dark,
                 )
             }

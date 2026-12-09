@@ -147,6 +147,93 @@ class AnalysisRepository @Inject constructor(
         cueDao.deleteForMediaAndSource(mediaItemId, "ASR")
     }
 
+    /**
+     * 用户人工纠错：仅更新文本与说话人标签，不碰时间轴。
+     * raw 同步为新英文 + 原中文，保证点词查词与气泡显示同源。
+     */
+    suspend fun updateCue(
+        mediaItemId: String,
+        cue: Cue,
+        newText: String,
+        speakerId: Int?,
+        newStartMs: Long = cue.startMs,
+        newEndMs: Long = cue.endMs,
+    ): Boolean = withContext(dispatchers.io) {
+        val en = newText.trim()
+        if (en.isEmpty() || newEndMs <= newStartMs) return@withContext false
+        val entity = findCueEntity(mediaItemId, cue.startMs, cue.endMs) ?: return@withContext false
+        cueDao.updateEdited(
+            mediaItemId = mediaItemId,
+            startMs = cue.startMs,
+            endMs = cue.endMs,
+            en = en,
+            raw = composeEditedRaw(en, entity.zh),
+            speakerId = speakerId,
+            newStartMs = newStartMs,
+            newEndMs = newEndMs,
+        ) > 0
+    }
+
+    /** 合并相邻 cue：文本空格拼接，首句 start / 末句 end，说话人取首句。 */
+    suspend fun mergeCues(mediaItemId: String, cues: List<Cue>): Boolean = withContext(dispatchers.io) {
+        if (cues.size < 2) return@withContext false
+        val sorted = cues.sortedBy { it.startMs }
+        val entities = sorted.map { findCueEntity(mediaItemId, it.startMs, it.endMs) ?: return@withContext false }
+        val text = sorted.joinToString(" ") { it.en.trim() }.trim()
+        val zh = entities.joinToString(" ") { it.zh.trim() }.trim()
+        val first = entities.first()
+        cueDao.updateEdited(
+            mediaItemId = mediaItemId,
+            startMs = first.startMs,
+            endMs = first.endMs,
+            en = text,
+            raw = composeEditedRaw(text, zh),
+            speakerId = first.speakerId,
+            newStartMs = sorted.first().startMs,
+            newEndMs = sorted.last().endMs,
+        )
+        sorted.drop(1).forEach { cueDao.deleteAt(mediaItemId, it.startMs, it.endMs) }
+        true
+    }
+
+    /** 在指定时刻把一句拆成两句：左半句留在原行，右半句新建一行，时间按调用方估算值写入。 */
+    suspend fun splitCue(
+        mediaItemId: String,
+        cue: Cue,
+        leftText: String,
+        rightText: String,
+        splitMs: Long,
+    ): Boolean = withContext(dispatchers.io) {
+        val left = leftText.trim()
+        val right = rightText.trim()
+        val entity = findCueEntity(mediaItemId, cue.startMs, cue.endMs) ?: return@withContext false
+        if (left.isEmpty() || right.isEmpty() || splitMs <= cue.startMs || splitMs >= cue.endMs) {
+            return@withContext false
+        }
+        cueDao.updateEdited(
+            mediaItemId = mediaItemId,
+            startMs = cue.startMs,
+            endMs = cue.endMs,
+            en = left,
+            raw = composeEditedRaw(left, entity.zh),
+            speakerId = cue.speakerId,
+            newStartMs = cue.startMs,
+            newEndMs = splitMs,
+        )
+        cueDao.insert(
+            entity.copy(
+                id = "$mediaItemId:$splitMs:${System.currentTimeMillis()}",
+                startMs = splitMs,
+                en = right,
+                raw = composeEditedRaw(right, entity.zh),
+            )
+        )
+        true
+    }
+
+    private suspend fun findCueEntity(mediaItemId: String, startMs: Long, endMs: Long) =
+        cueDao.getForMedia(mediaItemId).firstOrNull { it.startMs == startMs && it.endMs == endMs }
+
     /** 批量分析：最多 3 并发；已 SUCCESS 的由 analyze() 缓存命中自动跳过。 */
     suspend fun analyzeBatch(
         sentences: List<String>,
@@ -180,8 +267,12 @@ class AnalysisRepository @Inject constructor(
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
-    private companion object {
+    companion object {
         const val TAG = "VidLingoAnalysis"
+
+        /** 编辑英文后重建 raw：与 ASR 写入口径一致（英文 + 中文，各自非空）。 */
+        fun composeEditedRaw(en: String, zh: String): String =
+            listOf(en.trim(), zh.trim()).filter { it.isNotBlank() }.joinToString("\n")
     }
 }
 

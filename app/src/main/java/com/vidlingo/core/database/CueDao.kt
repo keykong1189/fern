@@ -26,6 +26,29 @@ interface CueDao {
     @Query("SELECT * FROM cue WHERE mediaItemId = :mediaItemId ORDER BY startMs ASC")
     suspend fun getForMedia(mediaItemId: String): List<CueEntity>
 
+    /** 用户人工纠错：按媒体+原起止时间定位单句，可同时改文本、说话人与时间轴。 */
+    @Query(
+        "UPDATE cue SET en = :en, raw = :raw, speakerId = :speakerId, " +
+            "startMs = :newStartMs, endMs = :newEndMs " +
+            "WHERE mediaItemId = :mediaItemId AND startMs = :startMs AND endMs = :endMs",
+    )
+    suspend fun updateEdited(
+        mediaItemId: String,
+        startMs: Long,
+        endMs: Long,
+        en: String,
+        raw: String,
+        speakerId: Int?,
+        newStartMs: Long,
+        newEndMs: Long,
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(cue: CueEntity)
+
+    @Query("DELETE FROM cue WHERE mediaItemId = :mediaItemId AND startMs = :startMs AND endMs = :endMs")
+    suspend fun deleteAt(mediaItemId: String, startMs: Long, endMs: Long)
+
     /** otherOccurrences：走 idx_cue_en，最多 5 条。 */
     @Query("SELECT * FROM cue WHERE en LIKE '%' || :word || '%' COLLATE NOCASE LIMIT 5")
     suspend fun searchByEn(word: String): List<CueEntity>

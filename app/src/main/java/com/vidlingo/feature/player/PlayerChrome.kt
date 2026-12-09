@@ -53,12 +53,14 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -557,6 +559,11 @@ fun CueContextList(
     cues: List<Cue>,
     currentIndex: Int,
     onSeek: (Long) -> Unit,
+    /** v3.8.5：逐句人工纠错入口；默认空实现，预览与只读列表不受影响。 */
+    onEdit: (Cue) -> Unit = {},
+    /** v3.8.5：多选相邻句合并；入参保持列表顺序。 */
+    onMerge: (List<Cue>) -> Unit = {},
+    onExport: () -> Unit = {},
     modifier: Modifier = Modifier,
     autoScroll: Boolean = true,
     /** 仅用于自动居中的估算高度；实际行高由内容自适应。 */
@@ -570,17 +577,52 @@ fun CueContextList(
 ) {
     val state = rememberLazyListState()
     val density = LocalDensity.current.density
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    fun toggle(index: Int) {
+        selected = when {
+            index in selected -> selected - index
+            selected.isEmpty() -> setOf(index)
+            index == selected.minOf { it } - 1 || index == selected.maxOf { it } + 1 -> selected + index
+            else -> setOf(index)
+        }
+    }
     LaunchedEffect(currentIndex, autoScroll, cues.size) {
         if (!autoScroll || cues.isEmpty()) return@LaunchedEffect
         val viewport = state.layoutInfo.viewportEndOffset - state.layoutInfo.viewportStartOffset
         val offset = -((viewport - rowHeight.value * density) / 2).roundToInt()
         state.animateScrollToItem(currentIndex.coerceIn(0, cues.lastIndex), scrollOffset = offset)
     }
-    LazyColumn(
-        state = state,
-        modifier = modifier.fillMaxSize().background(surfaceColor),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-    ) {
+    Column(modifier.fillMaxSize().background(surfaceColor)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "字幕 ${cues.size} 句",
+                color = secondaryTextColor,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { selecting = !selecting; selected = emptySet() }) {
+                Text(if (selecting) "取消" else "多选", fontSize = 11.sp)
+            }
+            if (selecting && selected.size >= 2) {
+                TextButton(onClick = {
+                    onMerge(selected.sorted().map { cues[it] })
+                    selecting = false
+                    selected = emptySet()
+                }) {
+                    Text("合并 ${selected.size}", fontSize = 11.sp)
+                }
+            }
+            TextButton(onClick = onExport) { Text("导出", fontSize = 11.sp) }
+        }
+        LazyColumn(
+            state = state,
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
         itemsIndexed(cues) { index, cue ->
             val active = index == currentIndex
             val pad by animateDpAsState(if (active) 9.dp else 7.dp, label = "cue_pad")
@@ -591,9 +633,16 @@ fun CueContextList(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (active) activeRowColor else Color.Transparent)
-                    .clickable { onSeek(cue.startMs) }
+                    .clickable { if (selecting) toggle(index) else onSeek(cue.startMs) }
                     .padding(horizontal = pad, vertical = if (active) 5.dp else 3.dp),
             ) {
+                if (selecting) {
+                    Checkbox(
+                        checked = index in selected,
+                        onCheckedChange = { toggle(index) },
+                        modifier = Modifier.compactHit().size(28.dp),
+                    )
+                }
                 Box(
                     Modifier
                         .width(3.dp)
@@ -641,7 +690,20 @@ fun CueContextList(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                Spacer(Modifier.width(2.dp))
+                IconButton(
+                    onClick = { onEdit(cue) },
+                    modifier = Modifier.compactHit().size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "编辑字幕",
+                        tint = secondaryTextColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
+        }
         }
     }
 }

@@ -1,9 +1,9 @@
 [versions]
 agp = "8.5.2"
-kotlin = "2.0.21"
-ksp = "2.0.21-1.0.25"
-hilt = "2.51.1"
-room = "2.6.1"
+kotlin = "2.3.0"
+ksp = "2.3.0"
+hilt = "2.58"
+room = "2.7.2"
 media3 = "1.4.1"
 composeBom = "2024.09.03"
 activity = "1.9.3"
@@ -20,6 +20,8 @@ zxing = "3.5.3"
 okhttp = "4.12.0"
 securityCrypto = "1.1.0-alpha06"
 jsonTest = "20240303"
+moonshineVoice = "0.1.6"
+litert = "2.1.5"
 coreKtx = "1.13.1"
 junit = "4.13.2"
 androidxJunit = "1.2.1"
@@ -62,7 +64,10 @@ mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version
 mlkit-text-recognition-chinese = { module = "com.google.mlkit:text-recognition-chinese", version.ref = "mlkitTextRecognitionChinese" }
 androidx-security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
 json-test = { module = "org.json:json", version.ref = "jsonTest" }
+moonshine-voice = { group = "ai.moonshine", name = "moonshine-voice", version.ref = "moonshineVoice" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
 junit = { module = "junit:junit", version.ref = "junit" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.8.1" }
 androidx-junit = { module = "androidx.test.ext:junit", version.ref = "androidxJunit" }
 androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso" }
 

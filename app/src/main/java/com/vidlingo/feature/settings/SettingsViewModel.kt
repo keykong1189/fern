@@ -89,6 +89,15 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = 0.22f,
     )
+    val cueDelayMs = repository.cueDelayMs.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = 0L,
+    )
+
+    fun setCueDelayMs(ms: Long) {
+        viewModelScope.launch(Dispatchers.IO) { repository.setCueDelayMs(ms) }
+    }
 
     private val _stagedApiKey = MutableStateFlow("")
     val stagedApiKey: StateFlow<String> = _stagedApiKey.asStateFlow()

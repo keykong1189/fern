@@ -79,6 +79,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -119,6 +120,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -297,11 +299,45 @@ fun VideoPlayerScreen(
     var cueBubbleOffset by remember { mutableStateOf(0.dp) }
     val bubbleDensity = androidx.compose.ui.platform.LocalDensity.current
     var cueQuery by remember { mutableStateOf("") }
+    // v3.8.5：逐句编辑面板状态（文本 + 说话人），不触碰时间轴。
+    var editingCue by remember { mutableStateOf<Cue?>(null) }
+    var editField by remember { mutableStateOf(TextFieldValue("")) }
+    var editStartMs by remember { mutableStateOf(0L) }
+    var editEndMs by remember { mutableStateOf(0L) }
+    var editSpeaker by remember { mutableStateOf<Int?>(null) }
+    var speakerMenuExpanded by remember { mutableStateOf(false) }
+    fun openCueEditor(cue: Cue) {
+        editingCue = cue
+        editField = TextFieldValue(cue.en)
+        editStartMs = cue.startMs
+        editEndMs = cue.endMs
+        editSpeaker = cue.speakerId
+    }
+    fun mergeCues(list: List<Cue>) {
+        viewModel.mergeCues(list) { ok -> showToast(if (ok) "已合并 ${list.size} 句" else "合并失败") }
+    }
+    fun exportSubtitles() {
+        val name = item.id.replace(Regex("[^A-Za-z0-9_-]"), "_") + "-subs.srt"
+        viewModel.exportSrt(name) { saved ->
+            showToast(if (saved != null) "已导出到下载目录：$saved" else "导出失败")
+        }
+    }
+    fun speakerLabel(id: Int?): String = when (id) {
+        null -> "无标签"
+        0 -> "S1"
+        1 -> "S2"
+        else -> "S${id + 1}"
+    }
+    fun speakerOptions(current: Int?): List<Int?> = buildList {
+        add(null); add(0); add(1)
+        current?.takeIf { it !in 0..1 }?.let(::add)
+    }
     // 切换视频后必须重置列表来源与搜索状态，否则会出现「新视频 + 旧视频字幕列表」。
     LaunchedEffect(item.id) {
         subtitleListShowsHard = false
         showSubtitleListSheet = false
         cueQuery = ""
+        editingCue = null
     }
     var showLearningSheet by rememberSaveable { mutableStateOf(false) }
     // v1.8 手势指示：拖动中持续更新，松手后 1 秒淡出。
@@ -1368,6 +1404,9 @@ fun VideoPlayerScreen(
                                         cues = cues,
                                         currentIndex = cueIndex,
                                         onSeek = viewModel::seekToCue,
+                                        onEdit = ::openCueEditor,
+                                        onMerge = ::mergeCues,
+                                        onExport = ::exportSubtitles,
                                         modifier = Modifier.fillMaxWidth(),
                                         autoScroll = cueAutoScroll,
                                     )
@@ -1413,6 +1452,9 @@ fun VideoPlayerScreen(
                             cues = cues,
                             currentIndex = cueIndex,
                             onSeek = viewModel::seekToCue,
+                            onEdit = ::openCueEditor,
+                            onMerge = ::mergeCues,
+                            onExport = ::exportSubtitles,
                             modifier = Modifier.weight(1f),
                             autoScroll = cueAutoScroll,
                             rowHeight = 72.dp,
@@ -1594,6 +1636,9 @@ fun VideoPlayerScreen(
                         cues = listCues,
                         currentIndex = if (listShowsHard) hardCueIndex else cueIndex,
                         onSeek = { viewModel.seekToCue(it); showSubtitleListSheet = false },
+                        onEdit = { cue -> if (!listShowsHard) openCueEditor(cue) },
+                        onMerge = if (listShowsHard) { _ -> } else ::mergeCues,
+                        onExport = ::exportSubtitles,
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         autoScroll = true,
                         rowHeight = 72.dp,
@@ -1603,6 +1648,102 @@ fun VideoPlayerScreen(
                         primaryTextColor = MaterialTheme.colorScheme.onSurface,
                         secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+    }
+
+    // v3.8.5：人工纠错面板——文本 / 说话人 / 光标拆分 / ±0.1s 时间微调。
+    editingCue?.let { cue ->
+        Dialog(onDismissRequest = { editingCue = null }) {
+            Column(
+                Modifier
+                    .fillMaxWidth(0.94f)
+                    .verticalScroll(rememberScrollState())
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                    .padding(20.dp),
+            ) {
+                Text("编辑字幕", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = editField,
+                    onValueChange = { editField = it },
+                    label = { Text("字幕文本（光标位置即拆分点）", fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 5,
+                )
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    onClick = {
+                        val at = editField.selection.start
+                        viewModel.splitCue(
+                            cue,
+                            editField.text.substring(0, at),
+                            editField.text.substring(at),
+                        ) { ok ->
+                            showToast(if (ok) "已拆分" else "拆分失败")
+                            if (ok) editingCue = null
+                        }
+                    },
+                    enabled = editField.selection.start > 0 &&
+                        editField.selection.start < editField.text.length,
+                ) { Text("在此处拆分", fontSize = 12.sp) }
+                Spacer(Modifier.height(8.dp))
+                Box {
+                    TextButton(onClick = { speakerMenuExpanded = true }) {
+                        Text("说话人：${speakerLabel(editSpeaker)}", fontSize = 13.sp)
+                    }
+                    DropdownMenu(
+                        expanded = speakerMenuExpanded,
+                        onDismissRequest = { speakerMenuExpanded = false },
+                    ) {
+                        speakerOptions(cue.speakerId).forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(speakerLabel(option), fontSize = 13.sp) },
+                                onClick = {
+                                    editSpeaker = option
+                                    speakerMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Start", fontSize = 11.sp, modifier = Modifier.width(44.dp))
+                    TextButton(onClick = { editStartMs = (editStartMs - 100L).coerceAtMost(editEndMs - 1L) }) {
+                        Text("-0.1s", fontSize = 11.sp)
+                    }
+                    TextButton(onClick = { editStartMs = (editStartMs + 100L).coerceAtMost(editEndMs - 1L) }) {
+                        Text("+0.1s", fontSize = 11.sp)
+                    }
+                    Text(formatPlayerTime(editStartMs), fontSize = 11.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("End", fontSize = 11.sp, modifier = Modifier.width(44.dp))
+                    TextButton(onClick = { editEndMs = (editEndMs - 100L).coerceAtLeast(editStartMs + 1L) }) {
+                        Text("-0.1s", fontSize = 11.sp)
+                    }
+                    TextButton(onClick = { editEndMs = editEndMs + 100L }) {
+                        Text("+0.1s", fontSize = 11.sp)
+                    }
+                    Text(formatPlayerTime(editEndMs), fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { editingCue = null }) { Text("取消") }
+                    TextButton(onClick = {
+                        viewModel.updateCue(
+                            cue, editField.text, editSpeaker, editStartMs, editEndMs,
+                        ) { ok ->
+                            if (ok) {
+                                showToast("字幕已更新")
+                                editingCue = null
+                            } else {
+                                showToast("保存失败，请重试")
+                            }
+                        }
+                    }) { Text("保存") }
                 }
             }
         }

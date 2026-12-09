@@ -122,6 +122,36 @@ class PlayerViewModel @Inject constructor(
     private val _currentCue = MutableStateFlow<Cue?>(null)
     val currentCue: StateFlow<Cue?> = _currentCue.asStateFlow()
 
+    /** v3.8.5：rawCues 为库内原始时间；_cues 为叠加全局延迟后给 UI/播放的时间。 */
+    private var rawCues: List<com.vidlingo.core.subtitle.Cue> = emptyList()
+    private var cueDelayMs: Long = 0L
+
+    init {
+        viewModelScope.launch(dispatchers.io) {
+            settings.cueDelayMs.collect { ms ->
+                if (cueDelayMs != ms) {
+                    cueDelayMs = ms
+                    clearCueAlignment()
+                    _cues.value = applyDelay(rawCues)
+                    tick()
+                }
+            }
+        }
+    }
+
+    private fun applyDelay(list: List<com.vidlingo.core.subtitle.Cue>) =
+        if (cueDelayMs == 0L) list else list.map {
+            it.copy(startMs = it.startMs + cueDelayMs, endMs = it.endMs + cueDelayMs)
+        }
+
+    private fun rawCue(cue: com.vidlingo.core.subtitle.Cue) =
+        cue.copy(startMs = cue.startMs - cueDelayMs, endMs = cue.endMs - cueDelayMs)
+
+    private fun publishCues(list: List<com.vidlingo.core.subtitle.Cue>) {
+        rawCues = list
+        _cues.value = applyDelay(list)
+    }
+
     /**
      * 逐句对齐锚点：每条记录「某句字幕应当在哪个媒体时刻出现」。
      * 只作用于「选句用的时刻」，不修改 Cue 时间戳、不写库，
@@ -282,7 +312,7 @@ class PlayerViewModel @Inject constructor(
         currentMediaId = item.id
         // 切视频必须先清掉上一条的字幕状态：下面各 load 都是异步的，
         // 不清就会出现「新视频画面 + 旧视频字幕」的错位，直到 DB/OCR 结果回来。
-        _cues.value = emptyList()
+        publishCues(emptyList())
         _currentCue.value = null
         clearCueAlignment()
         _hardCues.value = emptyList()
@@ -403,6 +433,101 @@ class PlayerViewModel @Inject constructor(
         currentMediaId?.let(::loadCuesFromDb)
     }
 
+    /**
+     * v3.8.5 用户人工纠错：改文本与说话人标签，不改时间轴。
+     * 写库成功后立即同步内存列表与当前句，播放无需重新载入即读到新内容。
+     */
+    fun updateCue(
+        cue: com.vidlingo.core.subtitle.Cue,
+        newText: String,
+        speakerId: Int?,
+        startMs: Long = cue.startMs,
+        endMs: Long = cue.endMs,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val mediaId = currentMediaId ?: run { onDone(false); return }
+        val raw = rawCue(cue)
+        val rawStart = startMs - cueDelayMs
+        val rawEnd = endMs - cueDelayMs
+        viewModelScope.launch(dispatchers.io) {
+            val ok = analysisRepository.updateCue(
+                mediaId, raw, newText, speakerId, rawStart, rawEnd,
+            )
+            if (ok) {
+                val text = newText.trim()
+                val updated = rawCues.map { existing ->
+                    if (existing.startMs == raw.startMs && existing.endMs == raw.endMs) {
+                        existing.copy(
+                            en = text,
+                            raw = AnalysisRepository.composeEditedRaw(text, existing.zh),
+                            speakerId = speakerId,
+                            startMs = rawStart,
+                            endMs = rawEnd,
+                        )
+                    } else existing
+                }
+                publishCues(updated)
+                _currentCue.value = _cues.value.firstOrNull {
+                    it.startMs == rawStart + cueDelayMs && it.endMs == rawEnd + cueDelayMs
+                }
+            }
+            withContext(dispatchers.main) { onDone(ok) }
+        }
+    }
+
+    /** v3.8.5：合并相邻 cue（入参为 UI 显示时间，写库前还原为原始时间）。 */
+    fun mergeCues(selected: List<com.vidlingo.core.subtitle.Cue>, onDone: (Boolean) -> Unit = {}) {
+        val mediaId = currentMediaId ?: run { onDone(false); return }
+        if (selected.size < 2) { onDone(false); return }
+        viewModelScope.launch(dispatchers.io) {
+            val ok = analysisRepository.mergeCues(mediaId, selected.map(::rawCue))
+            if (ok) refreshCuesFromDb(mediaId)
+            withContext(dispatchers.main) { onDone(ok) }
+        }
+    }
+
+    /** v3.8.5：在光标处拆分；时间按左右字符数比例估算。 */
+    fun splitCue(
+        cue: com.vidlingo.core.subtitle.Cue,
+        leftText: String,
+        rightText: String,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val mediaId = currentMediaId ?: run { onDone(false); return }
+        val left = leftText.trim()
+        val right = rightText.trim()
+        val total = (left.length + right.length).coerceAtLeast(1)
+        val splitMs = cue.startMs + ((cue.endMs - cue.startMs) * left.length / total)
+        viewModelScope.launch(dispatchers.io) {
+            val ok = analysisRepository.splitCue(mediaId, rawCue(cue), left, right, splitMs - cueDelayMs)
+            if (ok) refreshCuesFromDb(mediaId)
+            withContext(dispatchers.main) { onDone(ok) }
+        }
+    }
+
+    private suspend fun refreshCuesFromDb(mediaId: String) {
+        if (currentMediaId != mediaId) return
+        publishCues(analysisRepository.cuesForMedia(mediaId).map { entity ->
+            com.vidlingo.core.subtitle.Cue(
+                startMs = entity.startMs,
+                endMs = entity.endMs,
+                zh = entity.zh,
+                en = entity.en,
+                raw = entity.raw,
+                speakerId = entity.speakerId,
+            )
+        })
+    }
+
+    /** v3.8.5：导出当前（含全局延迟与人工纠错）字幕到系统下载目录。 */
+    fun exportSrt(fileName: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch(dispatchers.io) {
+            val content = com.vidlingo.core.subtitle.SrtExporter.format(_cues.value)
+            val saved = com.vidlingo.core.subtitle.SrtExporter.save(context, fileName, content)
+            withContext(dispatchers.main) { onDone(saved) }
+        }
+    }
+
     /** 无外挂字幕时加载本地生成的 Cue（ASR 写入 DB）。 */
     private fun loadCuesFromDb(mediaId: String) {
         viewModelScope.launch(dispatchers.io) {
@@ -411,7 +536,7 @@ class PlayerViewModel @Inject constructor(
             if (currentMediaId != mediaId) return@launch
             Log.d(TAG, "loadCuesFromDb mediaId=$mediaId count=${dbCues.size}")
             clearCueAlignment()
-            _cues.value = dbCues.map { entity ->
+            publishCues(dbCues.map { entity ->
                 com.vidlingo.core.subtitle.Cue(
                     startMs = entity.startMs,
                     endMs = entity.endMs,
@@ -420,7 +545,7 @@ class PlayerViewModel @Inject constructor(
                     raw = entity.raw,
                     speakerId = entity.speakerId,
                 )
-            }
+            })
         }
     }
 
@@ -433,7 +558,7 @@ class PlayerViewModel @Inject constructor(
             val id = currentMediaId ?: return@launch
             if (parsed != null) {
                 clearCueAlignment()
-                _cues.value = parsed
+                publishCues(parsed)
                 mediaRepository.updateSubtitle(id, uri.toString())
                 analysisRepository.saveCues(id, parsed)
                 analysisScheduler.enqueue(id)
@@ -559,7 +684,7 @@ class PlayerViewModel @Inject constructor(
             analysisRepository.deleteAsrCues(id)
             val dbCues = analysisRepository.cuesForMedia(id)
             clearCueAlignment()
-            _cues.value = dbCues.map { entity ->
+            publishCues(dbCues.map { entity ->
                 com.vidlingo.core.subtitle.Cue(
                     startMs = entity.startMs,
                     endMs = entity.endMs,
@@ -568,7 +693,7 @@ class PlayerViewModel @Inject constructor(
                     raw = entity.raw,
                     speakerId = entity.speakerId,
                 )
-            }
+            })
             _currentCue.value = null
             onDone(dbCues.isNotEmpty())
         }

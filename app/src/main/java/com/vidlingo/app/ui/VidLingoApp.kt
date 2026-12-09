@@ -103,6 +103,7 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
     SideEffect { HapticPulse.enabled = hapticsEnabled }
     val subtitleFontSize by settingsViewModel.subtitleFontSize.collectAsState()
     val subtitleMaskAlpha by settingsViewModel.subtitleMaskAlpha.collectAsState()
+    val cueDelayMs by settingsViewModel.cueDelayMs.collectAsState()
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) mediaViewModel.import(uri, SafUtils.displayName(context, uri))
@@ -324,6 +325,8 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                     onSubtitleFontSizeChange = settingsViewModel::setSubtitleFontSize,
                     subtitleMaskAlpha = subtitleMaskAlpha,
                     onSubtitleMaskAlphaChange = settingsViewModel::setSubtitleMaskAlpha,
+                    cueDelayMs = cueDelayMs,
+                    onCueDelayMsChange = settingsViewModel::setCueDelayMs,
                     baseUrl = baseUrl,
                     onBaseUrlChange = settingsViewModel::setBaseUrl,
                     model = model,
