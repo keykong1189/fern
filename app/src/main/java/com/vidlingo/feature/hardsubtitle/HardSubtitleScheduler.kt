@@ -13,12 +13,13 @@ import javax.inject.Singleton
 class HardSubtitleScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    fun enqueue(mediaId: String) {
+    fun enqueue(mediaId: String, forceMmr: Boolean = true) {
         val request = OneTimeWorkRequestBuilder<HardSubtitleWorker>()
             .setInputData(
                 Data.Builder()
                     .putString(HardSubtitleWorker.KEY_MEDIA_ID, mediaId)
                     .putInt(HardSubtitleWorker.KEY_CHUNK_INDEX, 0)
+                    .putBoolean(HardSubtitleWorker.KEY_FORCE_MMR, forceMmr)
                     .build(),
             )
             .addTag(HardSubtitleWorker.tagFor(mediaId))

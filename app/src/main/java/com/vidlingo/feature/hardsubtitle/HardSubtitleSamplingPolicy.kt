@@ -1,20 +1,19 @@
 package com.vidlingo.feature.hardsubtitle
 
 /**
- * 硬字幕 OCR 抽帧策略：短视频保持 2fps，长视频降频覆盖全片。
- * 旧实现固定 500ms 且总帧数封顶 3600，1 小时视频实际只识别前 30 分钟，还会跑很久。
+ * 硬字幕 OCR 抽帧策略：短视频 2fps，2 小时内 1fps，超长视频再降频。
+ * 2s 步进会整句漏掉 2s 以内的短字幕，并让字幕边界最多偏移 2s；
+ * 1s 步进配合 7200 帧上限可完整覆盖 1 小时视频而不显著增加单次 Worker 时长。
  */
 object HardSubtitleSamplingPolicy {
     private const val MINUTE_MS = 60_000L
     const val FINE_STEP_MS = 500L
     const val MEDIUM_STEP_MS = 1_000L
-    const val COARSE_STEP_MS = 2_000L
     const val VERY_LONG_STEP_MS = 4_000L
 
     fun frameStepMs(durationMs: Long): Long = when {
         durationMs <= 10 * MINUTE_MS -> FINE_STEP_MS
-        durationMs <= 30 * MINUTE_MS -> MEDIUM_STEP_MS
-        durationMs <= 120 * MINUTE_MS -> COARSE_STEP_MS
+        durationMs <= 120 * MINUTE_MS -> MEDIUM_STEP_MS
         else -> VERY_LONG_STEP_MS
     }
 

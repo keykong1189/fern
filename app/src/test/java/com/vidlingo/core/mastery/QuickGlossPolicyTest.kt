@@ -30,6 +30,28 @@ class QuickGlossPolicyTest {
     }
 
     @Test
+    fun `缩写和双写辅音变形仍能命中内置词典`() {
+        listOf("can't", "didn't", "we're", "you're", "that's", "there's", "here's").forEach {
+            val gloss = QuickGlossPolicy.resolve(it)
+            assertEquals("$it 应命中本地词典", QuickGloss.Source.LOCAL_DICTIONARY, gloss.source)
+            assertTrue("$it 应有中文释义", gloss.meaning.isNotBlank())
+        }
+        listOf("getting", "ended", "hoping", "two", "tubs").forEach {
+            val gloss = QuickGlossPolicy.resolve(it)
+            assertEquals("$it 应命中本地词典", QuickGloss.Source.LOCAL_DICTIONARY, gloss.source)
+        }
+    }
+
+    @Test
+    fun `不规则词还原后命中CEFR等级兜底`() {
+        val gloss = QuickGlossPolicy.resolve("hid", levelOf = { word ->
+            if (word == "hide") CefrLevel.B1 else null
+        })
+        assertEquals(QuickGloss.Source.CEFR_LEVEL, gloss.source)
+        assertEquals(CefrLevel.B1, gloss.level)
+    }
+
+    @Test
     fun `缓存释义优先于内置词典且缺音标时由词典补齐`() {
         val gloss = QuickGlossPolicy.resolve(
             word = "think",

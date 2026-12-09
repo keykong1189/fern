@@ -25,13 +25,18 @@ import androidx.compose.ui.unit.sp
  * 异步/播放器异常由全局 UncaughtExceptionHandler（RecoveryActivity）兜底。
  */
 @Composable
+@Suppress("ILLEGAL_TRY_CATCH_AROUND_COMPOSABLE")
 fun AppErrorBoundary(content: @Composable () -> Unit) {
     val state = rememberErrorBoundaryState()
     key(state.retryKey) {
         if (state.failure == null) {
-            val result = runCatching { content() }
-            val failure = result.exceptionOrNull()
-            if (failure != null) state.failure = failure
+            // Compose 编译器 2.3 禁止在 inline 的 runCatching 内调用 Composable；
+            // 直接用 try/catch 保持「组合期异常降级为枯萎页」的原有语义。
+            try {
+                content()
+            } catch (t: Throwable) {
+                state.failure = t
+            }
         } else {
             WiltedScreen(onRetry = state::retry)
         }

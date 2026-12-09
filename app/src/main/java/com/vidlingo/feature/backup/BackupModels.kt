@@ -25,6 +25,15 @@ data class SettingsBackup(
     val themeMode: String = "SYSTEM",
 )
 
+/** 字幕 cue 备份：仅用于诊断导出（文本/时间轴对齐），导入时不写回，避免污染线上数据。 */
+data class CueBackup(
+    val mediaItemId: String,
+    val startMs: Long,
+    val endMs: Long,
+    val en: String,
+    val source: String,
+)
+
 data class BackupPayload(
     val schemaVersion: Int = SCHEMA_VERSION,
     val exportedAt: Long = 0L,
@@ -35,6 +44,7 @@ data class BackupPayload(
     val analysis: List<SentenceAnalysis> = emptyList(),
     val settings: SettingsBackup = SettingsBackup(),
     val notes: List<String> = emptyList(),
+    val cues: List<CueBackup> = emptyList(),
 ) {
     companion object {
         const val SCHEMA_VERSION = 1

@@ -2,7 +2,7 @@
 
 **把视频变成可复习的英语课。** Fern 是一款纯本地优先的 Android 英语学习工具：导入视频/字幕，点词即译、收藏生词，用 FSRS 调度复习，并把每一次学习变成植物园里的一株植物。
 
-> 显示名 Fern，包名仍为 `com.vidlingo.app`。当前版本 v3.5.7 / versionCode 30。
+> 显示名 Fern，包名仍为 `com.vidlingo.app`。当前版本 v3.5.8 / versionCode 31。
 
 ## 核心说明
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 纯本地 | 视频、字幕、学习数据默认只留在设备本地；文件访问使用 SAF `content://` URI。LLM 与 WebDAV 均为用户主动配置的可选项。 |
 | FSRS 复习 | FSRS-4.5 官方 17 权重，掌握判定 `REVIEW && reps>=3 && stability>=7d`；SM-2 迁移工具内置。 |
-| 端侧 AI | whisper.cpp JNI 做 ASR，ML Kit 做拉丁/中文 OCR 与硬字幕遮挡；音频、模型、视频不进 APK、不上云。 |
+| 端侧 AI | Moonshine Base 做本地英文 ASR（模型随包内置），ML Kit 做拉丁/中文 OCR 与硬字幕遮挡；音频、字幕、视频不进云。 |
 | 植物园打卡 | 绿洲首页、XP/连胜、每日目标与树叶打卡；学习积累水滴，养出植物并收入图鉴。 |
 | 数据闭环 | 点词查词 → 收藏 → 复习置顶 → 盲区重播 → JSON 备份，链路完整。 |
 | 沉浸播放器 | Crop 填满、长短布局切换、双语字幕气泡、A-B 复听、听写纠错、硬字幕框选。 |
@@ -127,7 +127,7 @@ SIGNING_PASSWORD          # 可选：store/key 密码相同时可只设这一项
 | 组件 | 引入方式 | 协议 / 合规说明 |
 | --- | --- | --- |
 | Fern 自身代码 | 仓库源码 | MIT，见 `LICENSE`。 |
-| whisper.cpp v1.9.6 + ggml | **源码 vendored** 在 `app/src/main/cpp/whisper.cpp/`，由 CMake 直接编译并通过 JNI 调用；不是 Git submodule，也不是 Gradle 依赖 | MIT，完整许可证见 `app/src/main/cpp/whisper.cpp/LICENSE`。模型 `*.bin` 由用户自行下载，仓库不包含且已被忽略。 |
+| Moonshine Voice 0.1.6 | Gradle 依赖（`ai.moonshine:moonshine-voice`，见 `gradle/libs.versions.toml`）；base-en 模型随 APK 内置 | 以 SDK 自带许可为准；语音识别完全在设备本地执行。 |
 | ML Kit Text Recognition / Chinese 16.0.1、Barcode Scanning 17.3.0 | Gradle 依赖（`com.google.mlkit:*`，见 `gradle/libs.versions.toml`） | Google 专有 SDK，**不是开源协议**，使用受 [ML Kit Terms](https://developers.google.com/ml-kit/terms) 与 Google APIs Terms 约束。OCR 在端侧处理；SDK 可能联系 Google 获取模型更新、兼容性信息并上报性能/使用指标，上架时需按 Google 要求做数据披露。 |
 | CEFR 词表 | 本地 asset `app/src/main/assets/cefr_levels.json`（7330 词） | CC BY 4.0，来自 [Word Atlas contributors](https://github.com/designfuchen/word-atlas)；来源同时写在 `CefrLexicon.kt` 文件头与 JSON 元数据中。MIT 许可不覆盖该数据集。 |
 | AndroidX / Compose / Media3 / Room / Hilt / Retrofit / OkHttp 等 | Gradle 依赖 | 各自许可证（主要为 Apache-2.0），由版本目录锁定版本。 |
@@ -136,6 +136,7 @@ SIGNING_PASSWORD          # 可选：store/key 密码相同时可只设这一项
 
 ## 版本历史
 
+- **v3.5.8**（2026-12-03）：ASR 终态切换到 Moonshine Base（移除 Whisper 模型/依赖/UI）；修复逐 AAC 帧重采样累积导致的约 1ms/s 字幕时间轴漂移；生成字幕时暂停播放、模型资产后台预热，识别 RTF 回到 14.4×；无 LLM Key 时提示仅生成英文字幕；支持按视频填写专名（本地保守校正）。439 单测通过。
 - **v3.5.7**（2026-11-30）：v3.5.6 封版后的用户反馈补丁合入并升版。修复播放残留、硬字幕漏句/重复/中英混排、自动定位字幕区域、ASR 取消重试与提速、中文字幕遮挡、拖动进度条画面跟随等；286 单测通过。当前 release 包为 unsigned，上架前需用自有证书签名。
 - **v3.5.6**（2026-11-29，最终封版）：硬字幕框选实时红底虚线反馈 + Crop 反投影修正，231 单测通过。
 - v3.5.5：字幕气泡压扁与排版降噪。

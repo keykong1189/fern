@@ -1,21 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅 debug：P1.4 真机全片测试用 MediaStore URI 直接读视频，release 不需要 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <!-- 仅 debug 构建允许连本机 mock LLM 服务，release 不受影响 -->
     <application android:usesCleartextTraffic="true">
+        <activity
+            android:name="com.vidlingo.app.debug.FrameDumpActivity"
+            android:exported="true" />
+        <!-- ASR 模型 A/B 测试台，仅 debug -->
+        <activity
+            android:name="com.vidlingo.app.debug.AsrModelLabActivity"
+            android:exported="true" />
         <receiver
             android:name="com.vidlingo.app.debug.DebugConfigReceiver"
-            android:exported="false" />
+            android:exported="true" />
         <receiver
             android:name="com.vidlingo.app.debug.DebugAsrReceiver"
+            android:exported="true" />
+        <!-- P1.4 调参：导出中间产物，离线扫聚类/采样/coverage 参数 -->
+        <!-- 不能 NoDisplay：长任务 Activity 必须在 onResume 后仍存在，否则系统强杀 -->
+        <activity
+            android:name="com.vidlingo.app.debug.DebugDiarizationDumpActivity"
             android:exported="true" />
         <receiver
             android:name="com.vidlingo.app.debug.DebugGardenReceiver"
             android:exported="true" />
         <receiver
             android:name="com.vidlingo.app.debug.DebugPlayerSeedReceiver"
-            android:exported="true" />
+            android:exported="true"
+            android:grantUriPermissions="true" />
+        <activity
+            android:name="com.vidlingo.app.debug.DebugUriGrantActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
         <receiver
             android:name="com.vidlingo.app.debug.DebugHardOcrReceiver"
+            android:exported="true" />
+        <!-- userGap 校准：本地导出挖空观测数据，仅 debug -->
+        <receiver
+            android:name="com.vidlingo.app.debug.DebugClozeTelemetryReceiver"
+            android:exported="true" />
+        <activity
+            android:name="com.vidlingo.app.debug.ClozeCalibrationActivity"
+            android:exported="true" />
+        <activity
+            android:name="com.vidlingo.app.debug.DebugSrsRatingActivity"
             android:exported="true" />
         <!-- v1.3 静态 UI 预览入口，仅 debug；不进 release 包 -->
         <activity
@@ -32,6 +61,26 @@
         <!-- v1.9 播放页重构静态预览入口，仅 debug；不进 release 包 -->
         <activity
             android:name="com.vidlingo.app.debug.v19.V19GalleryActivity"
+            android:exported="true" />
+        <!-- v3.5.7 对照实验入口，仅 debug；不进 release 包 -->
+        <activity
+            android:name="com.vidlingo.app.debug.MoonshineBenchActivity"
+            android:exported="true" />
+        <!-- 路线 B：顺序解码 vs MMR 抽帧对照，仅 debug -->
+        <activity
+            android:name="com.vidlingo.app.debug.FrameExtractBenchActivity"
+            android:exported="true" />
+        <!-- Moonshine 内置模型状态/加载，仅 debug；不进 release -->
+        <activity
+            android:name="com.vidlingo.app.debug.MoonshineInfoActivity"
+            android:exported="true" />
+        <!-- 生成字幕对话框引擎选择验收，仅 debug -->
+        <activity
+            android:name="com.vidlingo.app.debug.AsrDialogGalleryActivity"
+            android:exported="true" />
+        <!-- 三指标真值采集：原分辨率逐帧英文 OCR，仅 debug -->
+        <activity
+            android:name="com.vidlingo.app.debug.TruthFrameOcrActivity"
             android:exported="true" />
     </application>
 </manifest>

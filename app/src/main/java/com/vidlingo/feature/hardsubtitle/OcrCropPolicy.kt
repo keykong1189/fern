@@ -8,14 +8,17 @@ import com.vidlingo.core.model.NormalizedBox
  */
 object OcrCropPolicy {
     const val MIN_COVERAGE_W = 0.9f
-    const val VERTICAL_EXPAND_RATIO = 0.6f
+    /** 至少覆盖 14% 画面高度：用户只框到一行时也能带上下方翻译行。 */
+    const val MIN_COVERAGE_H = 0.14f
+    const val VERTICAL_EXPAND_RATIO = 0.8f
 
     fun expand(region: NormalizedBox): NormalizedBox {
         val targetW = maxOf(region.w * 1.15f, MIN_COVERAGE_W).coerceAtMost(1f)
         val centerX = region.x + region.w / 2f
         val left = (centerX - targetW / 2f).coerceIn(0f, 1f - targetW)
 
-        val targetH = (region.h * (1f + 2f * VERTICAL_EXPAND_RATIO)).coerceAtMost(1f)
+        val targetH = maxOf(region.h * (1f + 2f * VERTICAL_EXPAND_RATIO), MIN_COVERAGE_H)
+            .coerceAtMost(1f)
         val centerY = region.y + region.h / 2f
         val top = (centerY - targetH / 2f).coerceIn(0f, 1f - targetH)
 

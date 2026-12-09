@@ -3,6 +3,7 @@ package com.vidlingo.feature.backup
 import android.content.Context
 import android.net.Uri
 import com.vidlingo.core.database.AnalysisDao
+import com.vidlingo.core.database.CueDao
 import com.vidlingo.core.database.ListeningBlindSpotDao
 import com.vidlingo.core.database.MediaDao
 import com.vidlingo.core.database.MediaItem
@@ -40,6 +41,7 @@ class BackupRepository @Inject constructor(
     private val reviewCardDao: ReviewCardDao,
     private val blindSpotDao: ListeningBlindSpotDao,
     private val analysisDao: AnalysisDao,
+    private val cueDao: CueDao,
     private val settings: SettingsRepository,
     private val dispatchers: DispatcherProvider,
 ) {
@@ -53,8 +55,11 @@ class BackupRepository @Inject constructor(
         val cards = reviewCardDao.all()
         val spots = blindSpotDao.all()
         val analysis = if (includeAnalysis) analysisDao.all() else emptyList()
+        // 字幕 cue 只进诊断导出，不参与导入写回（见 importFromUri 未处理 cues）。
+        val cues = cueDao.all().map { CueBackup(it.mediaItemId, it.startMs, it.endMs, it.en, it.source) }
         val payload = BackupPayload(
             exportedAt = nowMs,
+            cues = cues,
             media = media,
             words = words,
             cards = cards,

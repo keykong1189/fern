@@ -1,6 +1,7 @@
 package com.vidlingo.core.mastery
 
 import android.content.Context
+import com.vidlingo.core.text.EnglishTokenizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.json.JSONObject
 import javax.inject.Inject
@@ -34,43 +35,13 @@ class CefrLexicon @Inject constructor(@ApplicationContext context: Context) {
         }
     }
 
-    private val irregular = mapOf(
-        "went" to "go", "gone" to "go", "was" to "be", "were" to "be", "been" to "be",
-        "had" to "have", "did" to "do", "said" to "say", "took" to "take", "made" to "make",
-        "came" to "come", "got" to "get", "left" to "leave", "felt" to "feel", "kept" to "keep",
-        "bought" to "buy", "brought" to "bring", "men" to "man", "women" to "woman",
-        "children" to "child", "feet" to "foot", "teeth" to "tooth", "better" to "good",
-        "best" to "good", "worse" to "bad", "their" to "they", "them" to "they",
-        "observed" to "observe", "distant" to "distance", "preserved" to "preserve",
-        "debated" to "debate", "reluctantly" to "reluctant", "abandoned" to "abandon",
-        "mysterious" to "mystery", "memorized" to "memorize", "flourished" to "flourish",
-        "neglected" to "neglect", "examined" to "examine", "cultivated" to "cultivate",
-        "unfamiliar" to "familiar", "crops" to "crop", "farmers" to "farmer",
-        "wildflowers" to "wildflower", "pathway" to "path",
-    )
-
-    /** 归一化后的查表；未收录返回 null。 */
-    fun levelOf(word: String): CefrLevel? {
-        val w = word.lowercase().trim().trim('\'', '"')
-        levels[w]?.let { return it }
-        irregular[w]?.let { levels[it]?.let { l -> return l } } ?: run {
-            // irregular 命中但词根未收录时继续走规则
-        }
-        val candidates = mutableListOf<String>()
-        if (w.endsWith("ies") && w.length > 4) candidates += w.dropLast(3) + "y"
-        if (w.endsWith("es") && w.length > 3) candidates += w.dropLast(2)
-        if (w.endsWith("s") && !w.endsWith("ss") && w.length > 2) candidates += w.dropLast(1)
-        if (w.endsWith("ed") && w.length > 3) {
-            candidates += w.dropLast(2)
-            candidates += w.dropLast(1) // observed -> observe
-        }
-        if (w.endsWith("ing") && w.length > 4) {
-            candidates += w.dropLast(3)
-            candidates += w.dropLast(3) + "e"
-        }
-        if (w.endsWith("ly") && w.length > 3) candidates += w.dropLast(2)
-        return candidates.firstNotNullOfOrNull { levels[it] }
-    }
+    /**
+     * 归一化后的查表；未收录返回 null。
+     * 词形规则统一由 EnglishTokenizer.candidates 提供（缩写展开 / 双写辅音 / 不规则 / 派生词），
+     * 避免和内置词典各自维护一套规则导致覆盖不一致。
+     */
+    fun levelOf(word: String): CefrLevel? =
+        EnglishTokenizer.candidates(word).firstNotNullOfOrNull { levels[it] }
 
     /** 超出用户当前水平 → 需要高亮。 */
     fun aboveLevel(word: String, userLevel: CefrLevel): Boolean =

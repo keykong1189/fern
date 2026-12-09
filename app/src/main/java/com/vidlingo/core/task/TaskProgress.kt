@@ -33,15 +33,23 @@ object TaskProgressPolicy {
     /** 30 秒无任何进展即判定卡死。 */
     const val TIMEOUT_MS = 30_000L
 
-    fun isTimedOut(nowMs: Long, lastProgressAtMs: Long): Boolean =
-        nowMs - lastProgressAtMs >= TIMEOUT_MS
+    /**
+     * 进度到 100% 后还要做边界精修/合并/写库，慢机型可能远超 30s。
+     * 这段「收尾期」给更长的宽限期，避免把正常任务误判卡死并 cancel 掉。
+     */
+    const val FINALIZING_TIMEOUT_MS = 180_000L
+
+    fun isTimedOut(nowMs: Long, lastProgressAtMs: Long, percent: Int = 0): Boolean {
+        val timeout = if (percent >= 100) FINALIZING_TIMEOUT_MS else TIMEOUT_MS
+        return nowMs - lastProgressAtMs >= timeout
+    }
 
     /**
      * 把「上次进展时间是否新鲜」折算成阶段。新鲜仍在跑 -> RUNNING；陈旧 -> TIMED_OUT。
      * 调用方保证输入仅处于 RUNNING，其余终态由 mapper 直接透传。
      */
-    fun runningPhase(nowMs: Long, lastProgressAtMs: Long): TaskPhase =
-        if (isTimedOut(nowMs, lastProgressAtMs)) TaskPhase.TIMED_OUT else TaskPhase.RUNNING
+    fun runningPhase(nowMs: Long, lastProgressAtMs: Long, percent: Int = 0): TaskPhase =
+        if (isTimedOut(nowMs, lastProgressAtMs, percent)) TaskPhase.TIMED_OUT else TaskPhase.RUNNING
 
     /** 终态与 IDLE 都归一为不可见，UI 据此强制移除进度条。 */
     fun normalize(progress: TaskProgress): TaskProgress =

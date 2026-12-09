@@ -152,14 +152,6 @@ class SettingsRepository @Inject constructor(
         context.settingsDataStore.edit { it[USER_CEFR] = level.name }
     }
 
-    val asrModelName: Flow<String> = context.settingsDataStore.data
-        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
-        .map { it[ASR_MODEL] ?: "BASE" }
-
-    suspend fun setAsrModelName(name: String) {
-        context.settingsDataStore.edit { it[ASR_MODEL] = name }
-    }
-
     /** v2.5：用户授权的视频目录树 URI，供同名字幕自动匹配使用（SAF，不上云）。 */
     val mediaTreeUri: Flow<String?> = context.settingsDataStore.data
         .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
@@ -201,6 +193,22 @@ class SettingsRepository @Inject constructor(
             it[stringPreferencesKey("${LISTEN_MODE_PREFIX}$mediaId")] = mode.name
         }
     }
+
+    /** 按视频保存的 ASR 专名（原始逗号串）；解析上限由 AsrKeytermsPolicy 负责。 */
+    fun asrKeytermsRaw(mediaId: String): Flow<String> = context.settingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { it[stringPreferencesKey("$ASR_KEYTERMS_PREFIX$mediaId")].orEmpty() }
+
+    suspend fun setAsrKeyterms(mediaId: String, terms: List<String>) {
+        val key = stringPreferencesKey("$ASR_KEYTERMS_PREFIX$mediaId")
+        val value = terms.joinToString(",") { it.trim() }.trim(',')
+        context.settingsDataStore.edit { prefs ->
+            if (value.isEmpty()) prefs.remove(key) else prefs[key] = value
+        }
+    }
+
+    suspend fun asrKeytermsOnce(mediaId: String): String =
+        context.settingsDataStore.data.first()[stringPreferencesKey("$ASR_KEYTERMS_PREFIX$mediaId")].orEmpty()
 
     suspend fun llmConfig(): LlmConfig {
         val prefs = context.settingsDataStore.data.first()
@@ -262,6 +270,7 @@ class SettingsRepository @Inject constructor(
         const val DEFAULT_MASK_ALPHA = 0.22f
         const val LISTEN_MODE_PREFIX = "listen_mode_"
         const val HARD_SUBTITLE_BBOX_PREFIX = "hard_subtitle_bbox_"
+        const val ASR_KEYTERMS_PREFIX = "asr_keyterms_"
         const val API_KEY = "llm_api_key"
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BASE_URL = stringPreferencesKey("llm_base_url")
@@ -272,7 +281,6 @@ class SettingsRepository @Inject constructor(
         val SUBTITLE_FONT_SIZE = stringPreferencesKey("subtitle_font_size")
         val SUBTITLE_MASK_ALPHA = floatPreferencesKey("subtitle_mask_alpha")
         val USER_CEFR = stringPreferencesKey("user_cefr_level")
-        val ASR_MODEL = stringPreferencesKey("asr_model")
         val MEDIA_TREE_URI = stringPreferencesKey("media_tree_uri")
         val WEBDAV_URL = stringPreferencesKey("webdav_url")
         val WEBDAV_USER = stringPreferencesKey("webdav_user")

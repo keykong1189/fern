@@ -364,6 +364,27 @@ class MigrationsTest {
     }
 
     @Test
+    fun `migration 11 to 12 adds nullable speaker columns without touching cue rows`() {
+        val migration = Migrations.MIGRATION_11_12
+        assertEquals(11, migration.startVersion)
+        assertEquals(12, migration.endVersion)
+        val executed = mutableListOf<String>()
+        val db = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java),
+        ) { _, method, args ->
+            if (method.name == "execSQL") { executed += args!![0] as String; null } else null
+        } as SupportSQLiteDatabase
+
+        migration.migrate(db)
+
+        assertEquals(2, executed.size)
+        assertEquals("ALTER TABLE cue ADD COLUMN speakerId INTEGER", executed[0].trim())
+        assertEquals("ALTER TABLE cue ADD COLUMN speakerConfidence REAL", executed[1].trim())
+        assertTrue(executed.none { it.contains("DELETE") || it.contains("DROP") || it.contains("UPDATE") })
+    }
+
+    @Test
     fun `migration 10 to 11 adds content kind and backfills portrait videos only`() {
         val migration = Migrations.MIGRATION_10_11
         assertEquals(10, migration.startVersion)

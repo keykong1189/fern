@@ -23,6 +23,7 @@ class OcrCropPolicyTest {
         assertEquals(OcrCropPolicy.MIN_COVERAGE_W, expanded.w, 0.0001f)
         assertTrue(expanded.x < 0.4f)
         assertTrue(expanded.x + expanded.w > 0.55f)
+        assertEquals(OcrCropPolicy.MIN_COVERAGE_H, expanded.h, 0.0001f)
     }
 
     @Test

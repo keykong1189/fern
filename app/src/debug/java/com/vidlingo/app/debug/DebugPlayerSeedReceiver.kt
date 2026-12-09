@@ -3,6 +3,7 @@ package com.vidlingo.app.debug
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.room.Room
 import com.vidlingo.core.database.AppDatabase
 import com.vidlingo.core.database.Migrations
@@ -16,7 +17,14 @@ import kotlinx.coroutines.launch
 /** 仅 debug：插入一条网络测试视频，便于播放页截图；不进 release。 */
 class DebugPlayerSeedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val uri = intent.getStringExtra("uri")
+        val uri = intent.getStringExtra("uri") ?: intent.data?.toString()
+        uri?.let { raw ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
         val name = intent.getStringExtra("name") ?: "测试视频.mp4"
         val id = intent.getStringExtra("id") ?: if (uri == null) "debug_player_seed" else "debug_local_seed"
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -37,6 +45,7 @@ class DebugPlayerSeedReceiver : BroadcastReceiver() {
                 Migrations.MIGRATION_8_9,
                 Migrations.MIGRATION_9_10,
                 Migrations.MIGRATION_10_11,
+                Migrations.MIGRATION_11_12,
             )
             .build()
             val item = if (uri != null) {

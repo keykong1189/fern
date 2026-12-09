@@ -1,5 +1,324 @@
 # VidLingo TODO — 已结项归档
 
+> **新任务窗口先读 `deliverables/HANDOFF-P1-COMPLETE.md`**（P1 阶段完成总览，2026-12-08）。
+> 当前 v3.7.2 / code43 已发版并推送，584/584 单测，K70 真机双视频零怪异标点。
+> 以下为历史归档（v3.5.x ~ v3.7.2 的全部过程记录），按时间倒序。
+
+## 待确认：ASR 前台服务长任务（方案 A，2026-12-02）
+
+- 用户选定 A：`AsrSubtitleWorker` 改长时 Worker，不再受普通 Worker ~10 分钟上限约束。OCR 中文模型保留。
+- `AsrForegroundNotification.kt`：通知渠道 `asr_subtitle_progress`、标题「Fern 字幕生成」、阶段+百分比文案、取消 PendingIntent；`ForegroundInfo` 带 `dataSync` 类型（Android 14 target 必填）。
+- `AsrSubtitleWorker`：新增 `getForegroundInfo()` override；所有进度上报同时 `setProgress` + `setForeground`，通知持续可见。
+- Manifest：`POST_NOTIFICATIONS` + `FOREGROUND_SERVICE_DATA_SYNC`；WorkManager 的 `SystemForegroundService` 合并声明 `android:foregroundServiceType="dataSync"`（合并清单已核对）。
+- UI：点「开始生成」时 Android 13+ 请求通知权限；拒绝也照常启动识别（FGS 仍运行，通知仅在任务管理器可见）。
+- 验收：403/403 单测 + debug build 通过；模拟器 `vidlingo_fast` 安装含 x86_64 包、预置 `ggml-tiny.en-q8_0.bin`、授予通知权限，显式广播启动 15min ASR。`dumpsys notification` 见 `Fern 字幕生成` / channel `asr_subtitle_progress` / `actions=1`；`dumpsys activity services` 见 `SystemForegroundService isForeground=true types=00000001`（dataSync）。截图 `deliverables/v3.5.7-hotfix/fgs-verify/02_shade.png`。未做 >10min 连续运行实测；完整 1h37m 仍需真机验收。
+- 15min tiny ASR 在 FGS 下跑完并落库：217 句 ASR cue，max endMs=898000（视频 900039ms）；期间通知持续存在。顺手修测试自身的并发收集容器（`Collections.synchronizedList`），否则并发进度回调偶发 AIOOBE。
+- 最终 403/403 单测 + 双 ABI assembleDebug 通过；包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-fgs-debug.apk` SHA-256 `56288fdd63c70ce925e0d1800bda9e07ce369e39451233c250d557221c84013d`。未升版本/未出 Release/未提交。
+
+## 待确认：ASR 仅用英文专用模型（2026-12-02）
+
+- 用户明确：APP 内模型只用于识别英文，不加其他语言模型。
+- `AsrModels.kt`：tiny/base/small 三档 URL 与文件名改 `ggml-{tiny,base,small}.en-q8_0.bin`（43.5/81.8/264MB，三个 URL 均 HTTP 200 验证）；`AsrLanguagePolicy.WHISPER_LANGUAGE` 由 `auto` 改 `en`。JNI 侧 `params.language="en"`，whisper.cpp 不会再做自动检测。
+- 注意：文件名变化 → 已下载的多语言模型不会复用，用户需在模型列表重新下载对应 `.en` 模型。
+- 未改硬字幕 OCR 的 Latin/Chinese 双模型（用于识别画面中英双语字幕）；是否去掉中文 OCR 模型待确认。
+- 验收：401/401 单测 + assembleDebug 通过；包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-en-model-debug.apk`，SHA-256 `f9b76cc855d6e1f779e15c52deab0ca4c3948e20d49e65e68ae96d192f7a00fb`。未升版本/未出 Release/未提交；未做模拟器端到端识别（换模型后需重新下载 .en 包）。
+- **1h+ 一次性解析仍不可承诺**：`AsrSubtitleWorker` 单 Worker 含全片识别+翻译，WorkManager 普通 Worker 有约 10 分钟上限。下一步待确认方案：A）Worker 内 `setForeground()` 前台服务长任务（需加通知权限 + 通知渠道）；B）复用 PcmSource 临时文件，按音频段拆链式 Worker，每 Worker <10min 后合并写库。硬字幕 OCR 已按块链化，不受此限。
+
+## 已完成：准确度双向对照 + 从测试提取优化（2026-12-02，待确认）
+
+- 用户指出上一轮只验证"跑通/耗时"、未做文本准确度核对，要求硬字幕与 ASR 对照均做、用对齐字幕、从测试提取速度/稳定性/过程优化。
+- 对照方法：重跑 re.mp4 硬字幕 OCR → 导出 hard_cue → ffmpeg 逐句抽帧 + 字幕区裁切放大 → 33 句逐格视觉核对；bro_15min 导出 217 句 → 抽 38 点对照画面。
+- **结果**：硬字幕 31/33 完全一致（94%），2 处漏句首 I（ML Kit 把细体 `I` 误识为 `|` 后被 SYMBOL_ONLY 删除，无法确定性补——同视频 #2 原文就无 I，强行补会误伤）；此前 OCR_TYPO/PHRASE 清洗经重跑确认生效。ASR 绝大多数语义一致，tiny 有错词/幻觉、±1s 时序偏差，ASR 常比画面简写字幕更完整（正常）。
+- **对齐字幕**：按钮变绿、锚点记录生效。测试中暴露真 bug：re.mp4 残留 1 条旧 ASR cue 使 `autoHard`（`cues.isEmpty()`）失效 → 气泡显示旧 ASR 句、与画面/硬字幕列表错位；DB 删掉该 cue 后气泡正确显示硬字幕。修复：`HardSubtitleWorker` 首块写库时 `cueDao().deleteForMediaAndSource(mediaId,"ASR")`，硬字幕取代该视频 ASR 字幕。
+- **速度**：`OcrEngine` 两个 ML Kit 模型此前注释写"并行"实为串行 `Tasks.await`，改 `async/awaitAll`。92s 视频 OCR 实测约 6min→5min15s（约 30% 提速）。剩余真瓶颈：`MediaMetadataFrameExtractor` 的 `OPTION_CLOSEST` 逐帧 seek 解码，184 帧≈上万帧解码；不能退回 `CLOSEST_SYNC`（长 GOP 漏句已踩坑）。方案：MediaCodec 顺序解码一次整段按时间戳取帧，可降 4x 解码量；改动较大，**待确认再做**。
+- **ASR 速度**：15min tiny 约 3min10s，`trimmedMs=0s` 因背景音乐贯穿使 speechRange 无法裁剪，非 bug；提速空间在 Whisper 推理本身（真机 arm64 待验）。
+- **模拟器声音**：媒体音量 6→15、speaker 路由/未静音/`-gpu host` 均正常，`AudioPlaybackConfiguration state:started`、无 throttle。
+- 401/401 单测 + assembleDebug 通过；包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-accuracy-ocrparallel-asrclean-debug.apk` SHA-256 `a151ff8ecae785811767e869411b140f0dd9661260ef2fab2c1a93bbb5ac42a6`；报告与证据 `accuracy-verify/REPORT.md`。未升版本/未出 Release/未提交。
+
+## 已完成：ASR 提速/过程优化 + 硬字幕 OCR 帧缓存（2026-12-02，待确认）
+
+- 用户要求「测试过程中优化语音识别速度与过程、优化硬字幕识别，得到的字幕要与视频同步」。审阅全链路后只做确定性优化，不动架构/依赖。
+- **ASR 三项**（针对长视频 1h37m 会二次 OOM + 无界并发）：
+  - 新增 `core/media/PcmSource.kt`：file-backed PCM，Worker 不再把整段 PCM 驻留堆内、不再逐块 `copyOfRange`；`AudioExtractor.extractPcmWithProgress` 改为边解码边下混/重采样流式写入，`AsrChunker`/`speechRange`/`silenceSpans` 全部走 `PcmSource` 分块读。15min 231MB PCM 不再一次性申请。
+  - `AsrAudioPolicy.silenceSpans` 改流式 `SilenceScanner`，静音扫描不再驻留 PCM；`AsrSubtitleWorker` 结束后 `source.close()`。
+  - `AsrTranslationRepository.translateBatches` 的 `parallelism` 参数此前被忽略（所有批次无界并发），补 `Semaphore` 限流；乱序落位 + 失败兜底保留。
+- **硬字幕一项**：新增 `FrameSignaturePolicy`（相邻抽帧像素签名相同则复用上次 OCR 结果，空白帧也复用但保留采样点供边界二分）。静态字幕常持续数秒，此前每帧都跑双模型 OCR 是最大无效开销。`HardSubtitleWorker.sampleAt` 接入，未改变时间轴/清洗逻辑。
+- 验证：401/401 单测 + `:app:testDebugUnitTest :app:assembleDebug -PincludeEmulatorAbi=true` 通过。
+- 模拟器 `vidlingo_fast` 15min `bro_15min.mp4` tiny ASR 重跑：34 块，`raw=340 filtered=233 split=233 usable=217 pauses=1 snapped=15`，19:19:10→19:22:20 约 3 分 10 秒跑完，无 OOM/失败，Dialog 显示「已生成 217 句字幕」。边界吸附、质量过滤、进度反馈均正常。
+- 硬字幕：帧缓存单测通过；re.mp4 旧库在模拟器气泡+列表仍正常展示（32 句含中英双语）。本轮未重新跑完整 OCR（触发失败在前置条件 `missing_bbox`，发生在 `start` 日志之前，与 sampleAt 缓存改动无关）。
+- 交付包：`deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-file-pcm-hardocr-cache-debug.apk` SHA-256 `3acce633188e250abf974c6a8901b02eef92ff9de216b16591989811cbd0d55c`；验收图 `deliverables/v3.5.7-hotfix/perf-verify/`。未升版本/未出 Release/未提交。
+- 待办：完整 1h37m ASR 仍未跑（模拟器 x86 耗时过长，真机 arm64 待验）；硬字幕帧缓存加速比未量化（真机待验）。
+
+## 已完成：ASR 长视频验证 + 解码 OOM 修复（2026-12-02）
+
+- 用户要求用 `E:\Download\bro.mp4`（1h37m / 3GB）验证 ASR 边界吸附 + 核对识别内容与视频相符；期间要求换更好模拟器、优化识别速度与过程。
+- 模拟器换 `vidlingo_fast`（x86_64 / 8 核 / 2GB / 6GB 分区，原 `vidlingo_x86` 为 4 核 1.5GB）。arm64 AVD 在 x86 主机是二进制翻译更慢，不选。
+- 3GB 原片放不进模拟器（剩 2.9GB）：ffmpeg 压缩 540x960/700k/音频 copy → `bro_small.mp4` 630MB；再切前 15min → `bro_15min.mp4` 97MB。tiny q8_0 模型预置 `files/asr_models/`。旧 AVD 残留的 `vidlingo_settings.preferences_pb` 损坏导致启动崩溃，删除后恢复。
+- **发现真 bug（长视频才暴露）**：`MediaCodecAudioExtractor` 把整段立体声 PCM 攒进 `ByteArrayOutputStream` 后再下混/重采样。15min 音频约 172MB，扩容申请 256MB 直接 OOM（堆上限 192MB），Whisper 根本没开始跑；1h37m 更必崩。短视频测不出来。
+- 修复 `AudioExtractor.kt`：解码每块立刻下混 48kHz stereo → 16kHz mono 再写入（内存降到 1/6），去掉结尾 `toByteArray` + `ShortArray` + 两次复制；`ByteArrayOutputStream` 预分配上限 32MB。分块独立重采样边界相位误差 <1 源样本（0.02ms），可忽略。393/393 单测 + assembleDebug 通过。
+- 验证：15min tiny ASR 成功跑完，218 句字幕，`diag-asr.txt` 出现 `asr quality raw=340 filtered=233 split=233 usable=217 pauses=1 snapped=15` → **边界吸附生效（15 句边界移动）**；`pauses=1` 因背景音乐贯穿全片判不出更多停顿，属预期退化。
+- 内容核对：抽 11 + 20 个时间点对比视频画面硬字幕，t5「Dann.」/t10「It's just a little urination」/t60「nine」/t480「Hotheaded.」/t600「Focus.」等 ASR 与画面语义一致、时序 ±1s。tiny 有明显错词（首句幻觉「The book of the watch now.」），建议正式用 small。画面无字幕处 ASR 仍有台词属视频本身台词先于字幕，非 ASR 错。
+- 产物：包 `deliverables/v3.5.7-hotfix/asr-verify/Fern-v3.5.7-asr-oom-fix-debug.apk` SHA-256 `2b501147...cf9e6bf1`；`diag-asr-final.txt`、`asr_cues.txt`、`compare_frames/`、`compare20/`。未升版本、未出 Release、未提交。
+- 待办：完整 1h37m 仍未跑通（解码虽不 OOM，但耗时过长）；用户要求的「语音识别提速 + 硬字幕识别优化」需另起 Phase。
+
+## 已完成：硬字幕 OCR 33 句逐字核对 + 清洗规则（2026-12-02）
+
+- 用户要求确认 OCR 内容是否与视频画面相符。原抽查只对齐 00:25 一句，本轮对 re.mp4 全部 33 句逐句 seek + 截图 `emulator-verify/frames/cue_01..33.png`，拼图 `strip_*.jpg`，DB 快照 `vidlingo_snapshot.db`。
+- 结论：33 句中约 20 句有 OCR 误识，此前「无噪声」结论仅对早期少数噪声类型成立。三类差异：
+  - 大小写：faVorite / oCcasionally / USually / OCCasionally / Were / Wishes / Was / Words / Snacks / So。
+  - 拼写与撇号：cant / Gome / alvways / awtully / piking / ards / geting / oom / youre / youire / NYouire / were dear。
+  - 中文错字与分隔符：饭放东西 / 冰淇林 / 新鮮 / 自包的原望 / 难持 / 买了ー个 / 冰 箱 / `|` `-` 分隔。
+  - 画面原文有 5 处句首 `I` 被 OCR 漏掉（`I bought…`/`I knew…`/`I went…`/`I hope…`/`I didn't…`/`I thought…`），属缺词，不做确定性补回。
+- 修复：`OcrTextCleanup` 增 `OCR_TYPO` 单词映射、`OCR_PHRASE` 短语映射（含中文）、非句首大小写位置修正、`CJK_SEPARATOR`/`CJK_INNER_SPACE`；保留 iPhone/eBay/OK/US/星期月份白名单避免误伤。新增 5 组单测（大小写/拼写/分隔符/中文错字/幂等）。
+- 验证：393/393 单测 + assembleDebug 通过；重装后模拟器硬字幕列表抽样复核 `63`~`66`、`72`~`73`，误识全部清除。
+- 交付包：`deliverables/v3.5.7-hotfix/Fern-v3.5.7-ocr-cleanup-debug.apk`，SHA-256 `8b319babee2638664a5cd967a0c1c478421923a7b4a5e18030b83d27a6747b43`。未升版本/未出 Release/未提交。
+
+## 已完成：v3.5.7-hotfix 未完成项模拟器验收（2026-12-02）
+
+- 环境：`vidlingo_x86` Android 14 x86_64、1080×2340；先 `-gpu swiftshader_indirect`，后改 `-gpu host`（GTX 1650 Ti）；音轨 `USAGE_MEDIA state=started` 输出 speaker。
+- 验证：388/388 单测 + `:app:assembleDebug -PincludeEmulatorAbi=true` 通过；无新增 `crash-*.txt`。新 debug 包 SHA-256 `dee36c00b6c2e9a70d72fd25249e35644b41c705c9e7329c6f9009730722a680`。未升版本、未出 Release、未提交。
+- 逐句对齐：首句点对齐出 Toast 且按钮变绿；下一句按锚点跳到媒体 01:11；「恢复全部对齐」仅在有锚点时出现且点击后消失；无当前句时点对齐会清空全部锚点。证据 `emulator-verify/15`~`26`。
+- 气泡/交互：拖动柄从气泡顶边可上移气泡（`30`）；底栏模式按钮响应并出 Toast，盲听隐藏气泡属设计，切回精听恢复（`31`~`34`）；卡片背景 `0x8F000000` 可见画面。
+- 硬字幕 OCR：自动定位→硬字幕识别 100% 未被 30s 超时取消，收尾后生成 32 句（`40`~`43`、`45`~`48`）；清理后无 `tYou`/`ftresh`/`时Men`/纯符号/零时长，时间覆盖 00:00–01:31 连续；切到硬字幕列表后气泡与列表同源。
+- 顺带修复：手动查看硬字幕 OCR 列表时，气泡序号误取常规 cue 的 `cueIndex`（显示 2 而硬字幕是第 11 句）。改为 `if (listShowsHard) hardCueIndex else cueIndex`，重构建后显示 11，证据 `55`。
+- 模拟器音频结论：声音不流畅/爆破音不是 App 音频逻辑。日志持续 `AudioFlinger: mixer ... throttle end: throttle time(1~49ms)`；软件 GPU 下 20s 内约 60 次节流、50 分位帧 150ms，硬件 GPU 降至 10 次、34ms。真机硬解/硬音频 HAL 不走此路径，听感以真机为准。
+- 验收图目录：`deliverables/v3.5.7-hotfix/emulator-verify/`（01–55 及两份 `gfxinfo*.txt`）。
+
+## 已完成：逐句对齐（2026-12-02，模拟器验收）
+
+- 用户确认：一个视频不止一句需要对齐，单点整条平移不够用。
+- 实现：`CueAlignmentPolicy` 新增 `CueAnchor(cueStartMs, mediaMs)`，锚点间分段线性、两端沿用最近锚点偏移；旧单点偏移 API 全部保留（单锚点退化等价）。
+- 交互仍是同一个「对齐字幕」按钮：在读到不准的那句暂停 → 点一次记锚点（Toast「已对齐本句，换一句再点可逐句对齐」）；换句子继续点即逐句修正；点回已锚定的句子取消该句；没有当前句时点则全部恢复。播放工具 → 字幕 → 「恢复全部对齐」可一键清空（仅在有锚点时出现）。
+- 跳句 / A-B / 列表点句均走 `mediaMs(anchors)` 反算，不会跳错；切视频、重生成字幕自动清空锚点。
+- 验证：388/388 单测 + `:app:assembleDebug` 通过；模拟器已逐项验收，见顶部验收记录。
+- 交付包：`deliverables/v3.5.7-hotfix/Fern-v3.5.7-per-cue-align-debug.apk`，SHA-256 `57dae62b312d799f9c1ca38e121589dddea92630922174630d0a5b951665d73b`。未升版本/未出 Release/未提交。
+
+## 已完成：气泡可见性 / 卡顿 / 拖动 / 底栏手感（2026-12-02，模拟器验收）
+
+- 用户反馈：切字幕模式后气泡消失（实为我测试时误切盲听，`BLIND` 恒隐藏气泡属设计）；底栏按钮不灵敏；整 App 卡；气泡拖不动；背景太实。
+- 根因与修复：
+  - 自动跳首句用的是原始 hard cue 起点（0ms），展示层 `prepared()` 把同起点变体过滤后首句从 250ms 起 → 跳到 100ms 落空档，看不到气泡。改跳 `asCues().first().startMs + 100ms`。
+  - `stepCue`/`nextCue`/`previousCue` 只读 `cues` 表，硬字幕时为空 → 上一句/下一句失效。改 `activeCues()`（常规空则回退硬字幕）。
+  - 卡顿真凶：`activeAt` + `cueAt` 每帧各调一次 `prepared()`，对 36 条做 O(n²) 清洗/相似度合并，60fps 下每秒 120 次全量计算。新增 `activeAtPrepared`/`cueAtPrepared`，Compose 用 `remember(hardCues) { prepared() }` 缓存；`tick()` 的 UI 进度发布节流到 50ms（cue 变化仍即时写）。
+  - 拖动柄视觉 4dp、命中区也只有 4dp → 手指点不中。改 `compactHit()` 48dp 透明热区 + 内部 4dp 细线。
+  - 底栏 `DeckTool` 缺按压反馈，补 `pressScale()`。
+  - 气泡背景 `0xC4000000` 太实 → `0x8F000000`。
+- 对齐字幕用法（当前设计，非 bug）：一点对齐 = 记当前句锚点；换句再点即逐句锚定，点回已锚定句取消该句，无当前句时点则全部恢复；仅本次播放生效、不写库。整条统一快/慢时一次即可，逐句偏差不一致时逐句点。
+- 验证：381/381 单测 + assembleDebug 通过；模拟器已逐项验收，见顶部验收记录。
+- 交付包：`deliverables/v3.5.7-hotfix/Fern-v3.5.7-perf-drag-fix-debug.apk`，SHA-256 `febd543857cc7594a1fab486304a98b62f5dfc73cb5b587b7a47576857f97b8e`。未升版本/未出 Release/未提交。
+
+## 已完成：气泡消失 + OCR 识别噪声（2026-12-02，真机与模拟器均复测）
+
+- 用户两图反馈：00:28 气泡显示正常，但句间空档（如 00:29→00:32）气泡消失；列表出现 `tYou`、`ftresh`、`时Men 那好吧`、`/`、零时长 `00:32-00:32`。
+- 根因：① `prepared()` 把 end 截到 `min(cue.endMs, nextStart)`，OCR 漏帧的小空档无 cue 覆盖；② 双模型 OCR 噪声（中文模型英文前缀、拉丁碎片、纯符号行、插入 t）未经清洗直接写库/展示；③ 同起点变体压成 1ms。
+- 修复：
+  - 新增 `OcrTextCleanup`（纯函数、幂等）：丢纯符号行；去词首孤立辅音前缀（`tYou`→`You`）；丢中文行里的单字+拉丁碎片（`时Men`→丢）；修 `ftresh`→`fresh`；折叠重复 token/短语；保留 iPhone/eBay。接入 `OcrLinePolicy`（写库前）与 `HardCueMerger.pickBestText`，旧库数据由 `HardCueDisplay.prepared()` 再清洗一次。
+  - `HardCueDisplay.prepared()`：≤4s 的空档 fill 到下句起点（气泡连续），>4s 留空（不制造落后画面）；同起点 300ms 内变体只留一条；单条至少 1s。
+  - 顺带修崩溃：OCR 成功后自动跳首句在 IO 线程调用 `player.seekTo()` → Media3 线程检查崩溃（`crash-20261202-0031*.txt`）。改为 `withContext(dispatchers.main)`。
+- 验证：380/380 单测通过、`:app:assembleDebug` 通过；真机无新崩溃；00:22 气泡 `picked up fresh ingredients`（`ftresh` 已清），00:28 `you can have a toast with us` 正常。
+- 交付包：`deliverables/v3.5.7-hotfix/Fern-v3.5.7-text-cleanup-debug.apk`，SHA-256 `dfbcdb546a7153f34e6b098ca151bc60115e75d0db12a88bfbe5f9e5f637fc27`。未升版本、未出 Release、未提交。
+- 遗留：源画面模糊导致的字形误识（如 `oCcasionally`、`anatural`）无法确定性修复；LLM 译文错字（「喜欢次的」）属翻译模型问题，不在 OCR 清洗范围。
+
+## 已完成：手机实测问题 — 硬字幕 OCR 跑完 100% 却生成 0 句（2026-12-01，真机与模拟器已复测）
+
+- 现象：小米真机短视频 `mmexport1795685550744.mp4`（1:31）点「自动识别字幕位置」→ 进度到 100% → 字幕列表仍 `0 句`；DB `cue`/`hard_cue` 均 0。
+- 证据：`deliverables/phone-test/`（19–24 进度截图、35 字幕列表 0 句）；WorkManager 最新 `HardSubtitleWorker` 22:55:31 `state=FAILED`，`output` 为空；无可用失败原因。
+- 两次尝试均未拿到有效数据：第一次 Worker 失败但无日志；第二次重跑被返回键误触未触发 OCR。按用户要求停止重复试，先归纳问题改代码。
+- 代码风险：`HardCueTiming.refine` 在进度 100% 后执行，递归补帧 + `HardCueMerger.similarity` 无兜底；单帧 OCR 异常也直接杀掉整批。任一异常都会让字幕归零。
+- 已修：
+  1. `HardSubtitleWorker` 全链路 `try/catch`，失败输出 `hard_ocr_failure_reason` + `Log.e(TAG=...)`；
+  2. 单帧 `collectSample` 异常降级为空采样（保留边界信息），不再终止整批；
+  3. `HardCueTiming.refine` 失败回退粗采样；`HardCueMerger.merge` 失败单独记录，不把 refine 异常扩散；
+  4. 关键节点日志 `start/sampled/refined/cues/persisted`，真机可 grep `VidLingoHardOcr` 取证。
+- 真机复测根因（已确认）：新增诊断日志后 `VidLingoHardOcr` 报 `worker failed: JobCancellationException: Job was cancelled`。不是 OCR/过滤逻辑出错，而是 `PlayerViewModel` 的 **30s 进度超时**在 100% 收尾期（refine/merge/写库）把 Worker 取消了。
+- 已修（第二层）：`TaskProgressPolicy.isTimedOut(now,last,percent)` 对 `percent>=100` 用 180s 宽限；`PlayerViewModel` 同一百分比也刷新心跳并按 percent 判超时；新增 100% 宽限单测。
+- 最终验证（2026-12-01 23:54，小米真机）：371/371 单测通过、assembleDebug 通过；装机后短视频 OCR 成功生成 **36 句**（`deliverables/phone-test/48_final_list.png`）。`bought your favorite snacks`、`hid everything in the freezer...` 等句子正常，行去重/翻译行保留生效。
+- 剩余问题（不改代码）：① 首句 OCR 仍有噪声 `oCcasionally`、`in he whole wor`（源视频画面文字本身模糊，非逻辑错误）；② 首句时间显示 `00:00 - 00:00`，移动端 00:00 处对齐按钮提示「暂无当前句」（兜底正确，非崩溃）；③ 1:31 视频 OCR 全程约 4 分钟，慢但可接受。
+- 交付包：`deliverables/v3.5.7-hotfix/Fern-v3.5.7-timeout-fix-debug.apk`。未升版本、未出 Release、未提交。
+
+## 已完成：识别后字幕气泡不显示（2026-12-01，真机与模拟器已复测）
+- 现象：真机 OCR 成功、列表 36 句，但停在片尾 01:31 / 片头 00:00 时气泡为空；点列表任意句（实测 00:02）气泡正常显示双语（`51_bubble_check.png`）。
+- 根因：① 片尾无 cue 覆盖属正常；② 片头多条 OCR 变体同一 `startMs=0` 被 `prepared()` 压成 1ms，列表显示 `00:00-00:00`，该瞬间取不到有效句。
+- 修复：`HardCueDisplay.prepared()` 对同起点变体只保留最后一条（真实时长），新增单测；`PlayerViewModel` 在 OCR `SUCCEEDED` 后自动 seek 到首句 `startMs+100ms`，只跳一次，用户立刻看到气泡。
+- 验证：372/372 单测通过（新增同起点变体用例），`:app:assembleDebug` 通过；`deliverables/v3.5.7-hotfix/Fern-v3.5.7-bubble-fix-debug.apk` 已装机。真机已确认在 cue 时间范围内气泡正常（`51_bubble_check.png`）；下次 OCR 完成后会自动停在首句，无需手动拖进度。未升版本、未出 Release、未提交。
+
+## 已完成：OCR 识别准确率 ② 区域约束过滤（2026-12-01，单测 + 模拟器 OCR 已验）
+
+- 目标：借鉴小影「框选上下范围、不要框到相邻行或无关文字」，剔除扩框带进来的相邻字幕句/水印/UI 文字，不回退漏句修复与双语分行。
+- 闭环规则（用户要求「去掉什么又加新东西要逻辑闭环」）：
+  1. **保留取样扩框**：`OcrCropPolicy.expand` 不变，送 OCR 的图仍完整、不裁字；
+  2. **过滤只做减法**：`OcrRegionPolicy.filter` 在 OCR 之后、拼文本之前，只保留行中心落在「信任带」内的行；信任带 = 用户原框 ± 扩展余量的 35%（紧邻翻译行留下，扩框外缘行剔除）；横向不参与过滤。
+  3. **兜底不丢字幕**：信任带内一行都没有时返回全部行；空采样点仍保留供 `HardCueTiming` 二分定位边界；bbox 并集基于过滤后的行，遮挡框更贴合。
+- 验证：370/370 单测通过（新增 `OcrRegionPolicyTest` 5 项），`:app:assembleDebug` 通过；`HardCueTimingTest`/`HardCueMergerTest`/`MixedSubtitleSplitterTest`/`HardCueDisplayTest` 全绿，确认漏句修复与双语未回退。未升版本、未出 Release、未提交。
+- 验收清单：
+  1. 核心行 + 紧邻翻译行保留，扩框上/下外缘的无关行剔除。
+  2. 信任带覆盖部分扩展余量但不触边缘（35%）。
+  3. 带内无行时兜底返回全部，不误删字幕。
+  4. 横向位置不影响过滤（字幕左右移动不丢）。
+  5. 空输入仍为空；空采样点保留，边界定位与遮挡框未受影响。
+
+## 已完成：OCR 识别准确率 ① 按行去重 + 语种择优（2026-12-01）
+
+- 目标：借鉴小影「按行/语种分区域」约束提高硬字幕 OCR 准确率，用户零操作、不动 UI。
+- 差距根因：`OcrEngine` 拉丁 + 中文双模型全跑，`OcrLinePolicy.combine` 按文本去重；同一行两个模型输出不同文本（`bought` / `Ubought`）时两条都保留，被 `HardSubtitleWorker` 拼成重复或乱码字幕。
+- 改动：
+  - `OcrLine` 新增 `source: OcrRecognizer`（LATIN/CHINESE/UNKNOWN），`OcrEngine` 按模型写入来源，默认值保证既有调用兼容。
+  - `OcrLinePolicy.combine` 改为先按 bbox 纵向重叠（≥0.55）聚成「行」，每行只留一条：语种构成匹配 +10、模型先验 +5、噪声（非法符号、夹在字母中间的标点、连续重复字符）扣分；最后按 top/left 阅读顺序输出。
+  - 句末问号不扣分，中文/日文/韩文均计入 CJK 判定。
+- 验证：365/365 单测通过（新增 `OcrLinePolicyTest` 8 项）；`:app:assembleDebug` 通过。未升版本、未出 Release、未提交。
+- 验收清单：
+  1. 同一行拉丁模型 `bought` 与中文模型 `Ubought` → 只输出 `bought`。
+  2. 同一行中文模型 `早上好` 与拉丁乱码 `??` → 只输出 `早上好`。
+  3. 同一行双语 `bought` / `bought 买了` → 保留含中文版本。
+  4. 相邻两行（top 0.2 / 0.45）不误并；三行保持阅读顺序且各自择优。
+  5. 同语种脏文本 `b?u?ght` 输给 `bought`；空结果仍返回空。
+- 下一步（待确认）：P0 区域约束过滤——OCR 后只保留与用户原框中心带重叠的行，丢掉宽横条边缘的相邻行/无关文字，同时保留上下翻译行、不回退漏句修复。
+
+## 已完成：一键「对齐字幕」按钮（2026-12-01，模拟器截图已验收）
+
+- 交互（用户定）：控制条首行末位 ⚙「设置」直接换成 ✧「对齐字幕」，同位置不新增占位；长/短视频共用同一控制条。播放工具收敛为**唯一入口**右上角 ☰——已移除气泡 ⋮、长视频快捷栏「更多」、`PlayerMoreAction.TOOLS`。
+- 行为：看到字幕与声音对不上、听到某句的瞬间点一次 → 以当前句为锚点算偏移、全片平移；按钮变绿 + Toast。再点一次复原。无当前句时点击提示且不动。偏移只在本次播放生效，不写库、不改字幕文件；切视频/字幕重生成自动清。
+- 实现：
+  - `core/subtitle/CueAlignmentPolicy`（纯函数）：`offsetFor = 当前时刻 − 锚点句起点`（±5min 防误点）；`effectiveMs = 播放时刻 − 偏移`（选句用）；`mediaMs = Cue 时间 + 偏移`（跳转/A-B 用）；`toggle`（二次点击归零，无锚点不生效）。
+  - `PlayerViewModel`：`_cueOffsetMs` StateFlow + `toggleCueAlignment()`；`tick()` 选句走 `effectiveMs`；单句循环边界、上一句/下一句、重播、列表点句 `seekToCue()`、A-B `setLoop()` 全部换算回媒体时刻；prepare/loadCues/loadSubtitles/clearAsr 时清偏移。
+  - `VideoPlayerScreen`：气泡/硬字幕遮挡框/列表高亮同源走 `effectivePositionMs`；按钮回调 Toast 三态；stepCue 边界判断改用有效时刻。
+- 验证：359/359 单测通过（新增 `CueAlignmentPolicyTest` 8 项、`HardCueDisplayTest` 硬字幕偏移用例 1 项）；`:app:assembleDebug` 通过。未升版本、未出 Release、未提交。
+- 模拟器截图验收（`deliverables/align-button/`）：
+  - `03_player.png` 控制条首行末位显示「对齐字幕」、右上角只剩 ☰、气泡无 ⋮、快捷栏无「更多」。
+  - `16_menu.png` ☰ 仍能打开播放工具（唯一入口）。
+  - `07_aligned_correct.png` 无当前句时点击 → Toast「暂无当前句，无法对齐」，按钮不变色（兜底正确）。
+  - `14_align_success.png` 有字幕时点一次 → 按钮图标+文字变绿、Toast「已对齐字幕，再点一次可恢复」。
+  - `15_restored.png` 再点一次 → 按钮复原白色、Toast「已恢复原字幕时间」。
+  - 硬字幕 OCR 路径：`HardCueDisplay.cueAt` 与气泡共用 `effectivePositionMs`，单测确认偏移同样命中正确硬字幕句。
+- 验收清单：
+  1. 控制条首行显示「对齐字幕」，长/短视频一致；播放工具只剩右上角 ☰ 可打开。
+  2. 播放中有字幕时点一次 → Toast「已对齐字幕」、按钮变绿、当前句不变。
+  3. 再点一次 → Toast「已恢复原字幕时间」、按钮复原。
+  4. 对齐后点字幕列表任意句 → 跳到该句（不串句）；上一句/下一句/A-B 仍正确。
+  5. 切视频或重新生成字幕 → 偏移自动清零、按钮复原。
+
+## 待 ASR 真机验收：无感同步层 ① ASR 边界吸附（2026-12-01，代码与 350 单测已完成）
+
+- 目标：用户零操作提高字幕与声音同步率。交互方案已定：播放器控制条常驻「对齐」按钮（下一步做）；本步只做生成端自动修，不碰 UI。
+- 改动：
+  - `AsrAudioPolicy.silenceSpans()` 按 200ms 窗扫描整段 PCM，合并连续静音窗为全局 `SilenceSpan`；背景音贯穿全片时返回空。
+  - 新增 `AsrBoundarySnapper`：segment 起点吸附到最近静音结束点、终点吸附到静音开始点；只在 ±400ms 内移动，短于 200ms 的静音忽略，无合格停顿则原样保留；吸附后压缩重叠、夹到媒体时长、保证正向时长与时序。
+  - `AsrSubtitleWorker` 在 quality 过滤/拆句/去重之后复用已解码 PCM 调用吸附；diag 输出 `pauses=N snapped=M`；不额外解码、不联网、不改 DB。
+  - 顺带修好基线编译错误：hotfix 6 的 `HardCueTiming.refine/probe` suspend 传播不完整，且对应测试未进协程作用域。
+- 验证：350/350 单测通过；`:app:assembleDebug` 通过。未升版本、未出 Release、未提交 GitHub。
+- 验收：重跑同一视频 ASR，`diag-asr.txt` 应出现 `pauses=N snapped=M`；M>0 表示边界已自动吸附，无合格停顿的视频 M=0 且字幕不变。本步用户无需任何操作。
+
+## ✅ v3.5.7-hotfix 6（2026-12-01，硬字幕 OCR 漏句 + 字幕落后画面，待确认）
+
+- 用户 2 图：57:02 视频在 00:21 画面已是「lucky always listens」，气泡仍显示上一句「but lucky's a good girl」；字幕列表多处 2–10s 空档。
+- 根因/修复：
+  - 抽帧 OCR 的 `endMs = 采样时刻 + 采样间隔`，字幕提前切换时前后 cue 时间重叠；播放器按 `firstOrNull` 取到旧句。`HardCueDisplay` 新增 `prepared()`：先把相邻 cue 的 endMs 截到下句 startMs；`activeAt()` 在时间重叠时取 startMs 最晚的一条。气泡、遮挡层、列表高亮全部改用同一结果。
+  - 30–120min 视频从 2s 步进改回 1s，帧上限 3600→7200、每块 600→400 帧；短字幕不再被整帧跳过，边界偏差 ≤1s。DB durationMs=0 时用 MediaMetadataRetriever 兜底，避免只 OCR 前 120s。
+  - OCR 取样框最小高度 14%、纵向扩展 0.6→0.8，用户只框到一行时也能带上下方翻译行。
+- 335/335 单测通过；`deliverables/v3.5.7-hotfix/Fern-v3.5.7-hardsubtitle-sync-debug.apk`（SHA-256 `afe15476...df4fce`）。未升版本/未出 Release/未提交。
+- 验收：00:21 气泡应与画面同为「lucky always listens」；列表空档明显减少；翻译行不再缺行。
+
+## ✅ v3.5.7-hotfix 5（2026-12-01，切视频字幕错位 + 气泡/列表不同源 + 半截句，待确认）
+
+- 用户 3 图：57:02 视频播放中，气泡显示硬字幕 OCR 的「我们带你回家好不好？」而列表是另一路（ASR/空）；列表里还出现「…most interesting and most」/「interesting tricks…」半截句。
+- 根因/修复：
+  - `PlayerViewModel.prepare()` 只异步 load，不清旧 `_cues`/`_currentCue`/`_hardCues`/`_hardOcrProgress`：切视频后旧字幕残留 → 新画面配旧字幕。prepare 同步清状态；`loadCuesFromDb`/`loadSubtitles`/硬字幕 bbox 与 cue flow 全部加 `currentMediaId == id` 守卫，防旧协程回写。
+  - 气泡 `visibleCue = cue ?: hardCueAt`，列表却固定看 `subtitleListShowsHard`，二者可不同源。新增 `autoHard = cues.isEmpty() && hardCueAsCues.isNotEmpty()`，`listShowsHard = subtitleListShowsHard || autoHard`，气泡、列表、空态文案、当前句高亮统一按此取值；切换视频时重置 `subtitleListShowsHard`/列表 sheet/搜索词。
+  - hotfix 4 的 8s/96 字符硬切把一句拆成「…most interesting and most」+「interesting tricks…」。上限放宽到 12s/160 字符；长句优先按 and/but/or/逗号/分号中最靠近中点的语义边界递归切，连词归后半句；时间仍按字数插值。
+- 333/333 单测通过；`deliverables/v3.5.7-hotfix/Fern-v3.5.7-subtitle-sync-debug.apk`（SHA-256 `be463c18...bc4b66a0`）。未升版本/未出 Release/未提交。
+- 验收：切到新视频后列表应立刻清空或只显示该视频字幕；常规字幕为空时气泡与列表同时显示硬字幕 OCR；长句不再出现半截句，单句 ≤12s。
+
+## ✅ v3.5.7-hotfix 3/4（2026-12-01，ASR 提速 + 字幕质量再修，待用户确认）
+
+- hotfix 3 提速：`AsrAudioPolicy.speechRange()` 按 1s 窗定位发声跨度 ±1s，Worker 只识别发声段；翻译批次 `translateBatches()` 3 路并发、乱序落位、runCatching 兜底。+8 单测。
+- hotfix 4 用户 5 图反馈再修：
+  - 0–28s 一整坨根因：vendored whisper.cpp 的 `max_len` 只在 `token_timestamps=true` 时由 `whisper_wrap_segment` 生效，本项目关 DTW 提速 → `max_len=48` 完全没用。改 `AsrQuality.splitLongSegments()`：>8s 或 >96 字符按标点/空格拆，字符上限按 `总字符×8s/总时长` 动态收窄，按字数插值时间并保序。+2 单测。
+  - `heartless.` x3（间隔 3–6s）漏网：`dedupeRepeats` 3s→15s，且改为按归一化文本记录上次出现位置（循环中间夹不同短句也能抓到）。+2 单测改写。
+  - `You could have made a toast.` / `…with this.` 边界近似重复漏网：`dedupeOverlap` 除时间重叠外增加「起点差 ≤3s」判定，contains 门槛 20→12 字符，保留更长的一句并合并起止时间。+1 单测。
+  - `01:31-01:31`：Worker 写库时 `endMs` 下限 500ms→1000ms（UI 按秒显示）。进度文案「上段」改「上一段耗时」，避免误读为当前段长度。
+- 333/333 单测通过；debug 包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-quality-debug.apk`（SHA-256 `4c06f81b...b5556932a9`）；含 arm64-v8a + x86_64。未升版本/未出 Release/未提交 GitHub。
+- 验收：同一视频重跑，0–28s 应拆成多句且每句 ≤8s；`heartless.` 只留 1 句；`00:54` 两条只留较长一条；无 `01:31-01:31`。仍存在的音频段空白大概率是 Whisper 未识别，需导出 `diag-asr.txt` 看 `localSegments` 才能继续定位。
+
+## ✅ v3.5.7-hotfix 2（2026-12-01，删除后可重识别 + 幻觉/漏句四连修，待用户确认）
+
+- 用户反馈：① 删除已识别字幕之后不能重新语音识别；② 识别出的字幕依旧不完整、缺斤少两（截图 14 句：0-28s 一整坨、0:28-0:54 空白、`heartless.` x5 幻觉循环、`*Slurp*` 拟声词、`01:31-01:31` 零时长句）。
+- ① 根因：`clearAsrCues` 只删 DB，WorkManager 旧 `SUCCEEDED(cueCount=14)` 记录还在，`AsrDialogActions.primary` 判成「查看字幕」，没有任何重跑入口 → 死循环。修复：`AsrSubtitleScheduler.clearHistory(mediaId)`（cancel + pruneWork），`AsrViewModel` 透出，`VideoPlayerScreen` CLEAR_ASR_CUES 时先清历史；`AsrDialogActions.secondary` 在 done+cues>0 时也返回 RETRY（「重新生成」次按钮双保险）；Toast 改「已清除，可重新生成语音字幕」。+1 单测（改写）。
+- ② 四处修复：
+  - 静音跳过误杀：`AsrAudioPolicy.shouldSkip` 从整块 RMS/峰值改为 5s 子窗判定，任一子窗有声音就送 Whisper（低声对话+背景音的整块不再被跳过）。+2 单测。
+  - 幻觉长句：native `params.max_len=48` + `split_on_word=true`（`whisper_wrap_segment` 按字符拆句，杜绝 0-28s 一整坨）；Java 侧 `AsrQuality.isSuspiciouslyLong` 丢弃 >12s 且无标点的 segment。+1 单测。
+  - 幻觉循环：`AsrQuality.dedupeRepeats` 相邻归一化相同、间隔 <3s、≤30 字符只留第一句（链式与上一条含已丢弃的比较）；`*Slurp*` 星号拟声词加入 `AmbientCaption`，句首 `*Slurp* ` 前缀剥离（`stripAmbientPrefix`）。+3 单测。
+  - 零时长句：native `t1<=t0` 时 `end_ms=start_ms+100`。Worker 管线改为 `dedupeOverlap(dedupeRepeats(usableSegments(...)))`；`dedupeOverlap` 的 contains 门槛 6→20 字符（短句交给 dedupeRepeats，避免误杀）。+1 单测。
+- 期间环境问题：另一 workspace 的 Gradle daemon（PID 2316）持有 `D:\polaris-toolchain\gradle-home\caches\journal-1\journal-1.lock`，taskkill 后单跑恢复。
+- 321/321 单测通过；debug 包构建通过（未归档 deliverables，等用户验收后再出包）。未升版本/未出 Release/未提交 GitHub。
+- 用户操作：删除旧字幕 → 「生成字幕」应显示「尚未开始生成」；重跑后核对空白/幻觉是否消失。small 模型 264MB 必须已下载。
+
+## ✅ v3.5.7-hotfix（2026-12-01，删除已识别字幕 + 分块重叠防漏句）
+
+- 用户反馈：① 没有删除已识别字幕的选项；② 语音识别字幕不完整。
+- ① 删除入口：`AnalysisRepository.deleteAsrCues()` 只删 `source='ASR'` 的 cue（保留外挂字幕/硬字幕 OCR）；`PlayerViewModel.clearAsrCues()` 删后立即刷新 `_cues` 并清当前句；更多菜单「字幕 → 高级设置」新增「清除语音识别字幕」，带 Toast 反馈。+1 单测。
+- ② 不完整根因：固定 30s 硬切，边界处句子被切断；且无跨块去重。修复：`AsrChunker.chunk()` 加 `overlapMs` 参数，Worker 用 `OVERLAP_MS=3000`（步长 27s），块起点 `offsetMs` 保持真实时间轴；`AsrQuality.dedupeOverlap()` 按「时间重叠 + 文本相似（包含/编辑距离 ≤0.25）」去掉重叠区重复句，避免同一句写两遍。+3 单测。
+- 注意：overlap 会增加约 10% 推理量（块数从 N 变 ~N×30/27），是防漏句的必要代价；静音跳过逻辑未改（阈值保守，非主因）。
+- 313/313 单测通过；包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-diagnostic-debug.apk`（77,146,089 字节，SHA-256 `a5fdaf9d1fb79d989c7ed46813bd1d32acc5ef23083023ced096e7e77826ea3c`）。未升版本/未出 Release/未提交 GitHub。
+
+## ✅ v3.5.7-hotfix 根因锁定（2026-11-30 深夜，small 模型对照实验）
+
+- 用户 21:38 上传 base 模型诊断日志：4 块跑完，`chunk0 text="A virtual forever church..."`，`chunk1/2=[Music]`，`usable=1 cues written=1` → base 同样只吐幻觉短句。
+- **决定性对照**：把已验证含真实台词的 6s PCM WAV（`I bought you favorite snacks...`）直喂本 App Whisper：
+  - tiny q8_0 / 默认 greedy → `The book of the world.` 幻觉
+  - tiny + beam_search(5) + initial_prompt → `The book of the book is an avocity.` 幻觉
+  - **small q8_0 / 默认参数 → `I bought you favorite snacks. You never seen them before.` 正确**
+- 结论：**不是音频抽取、不是语言检测、不是阈值/采样参数，是 tiny/base 模型容量不足**。语言检测 `detected=en`、`no_speech_prob=0` 全程正常。
+- 修复：`SettingsRepository` 默认 ASR 模型 `BASE`→`SMALL`（默认值即能正确识别的档）；`AsrDialog` 增提示「建议用 small：tiny/base 在带背景音对话上只会识别出乱码短句」；`AsrModelsTest` 加默认档断言。实验代码（beam search、prompt、DEBUG_TEST_WHISPER）全部回退，不留库。
+- 用户操作：设置里下载 small（264MB）后重跑；tiny/base 仍可选但不推荐。
+- 309/309 单测通过；包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-diagnostic-debug.apk`（77,146,089 字节，SHA-256 `d07ab23b50a421cb77e82b8a4e075e4600ae3573e3844be0bfa6baf7b5cfb3dc`）。未升版本/未出 Release/未提交 GitHub。
+- 注意：用户设备当前 `asr_model` 已存 `BASE`，改默认值不会覆盖已有选择——需在设置里手动切到 small（对话框已加提示）。
+
+## 🔬 v3.5.7-hotfix 诊断续（2026-11-30 夜，纠正「视频无语音」误判 + 立体声下混 bug）
+
+- 用户 20:04 导出诊断日志：`durationMs=91917` / `pcm bytes=2941344` / 4 块 / chunk0 仅 `1 句 [Birds]` 其余 0 → `raw=1 usable=0` 失败。用户质疑「视频明明有声音」。
+- **纠正此前误判**：用独立音频转录工具直接分析 `re.mp4`，音轨是清晰的**英文生日晚餐对话**（`I bought your favorite snacks...` 等，0–1:30 全程有人声）。此前「纯环境音、无语音」结论错误；放宽阈值看到的 `[Birds]` 只是 Whisper 拿不到有效音频时的幻觉。
+- **真 bug 1（已修）**：`MediaCodecAudioExtractor` 把 AAC 立体声交错的 `L,R,L,R...` 当单声道重采样 → 时长被拉伸 2 倍、左右声道混叠失真、再被 `trim` 砍半，Whisper 拿到的是坏音频。修复：从 `decoder.outputFormat` 读实际声道数，先 `PcmResampler.downmixToMono()` 下混再重采样。新增 2 单测（交错求均值 / 单声道直通）。
+- **验证手段**：debug-only `DEBUG_DUMP_PCM` 把抽取的 PCM 导成 WAV（此入口体验证后已回退，不入库）。导出 6s WAV 外部工具能正确识别 `I bought your favorite snacks...` → 证明下混后音频数据正确。
+- **真 bug 2（定位未解）**：同一段 6s PCM 直接喂本 App Whisper tiny（真 q8_0 模型 + 默认参数），输出 `The book of the world.` 幻觉；23s 段输出 `The book of Overwatch.`。`detected=en` 语言检测正确、`no_speech_prob=0`（未判无语音），即 **Whisper tiny 在这段带背景音、语速较快的英文对话上识别能力不足**，非音频抽取、非语言、非阈值问题。对照实验 `best_of=5`、`suppress_nst=true`、`no_context=false` 均无改善且耗时翻 5 倍（已在 asr_jni 回退并注明）。
+- **结论/建议**：tiny（39M）对这类素材不可靠，需换 **base/small** 模型实测（用户设置里可切换，需下载对应 q8_0）。x86 模拟器软解 q8_0 跑不动 base/small，此项留真机验收。诊断日志已带 `detected=` 语言字段，便于后续判断。
+- 308/308 单测通过；诊断包重打 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-diagnostic-debug.apk`（77,146,089 字节，SHA-256 `4e355bd529b3d6116843472f4aef7a0e09038edb98d0e5c405e8a25f2161bb93`）。未升版本/未出 Release/未提交 GitHub。
+
+## 🔧 v3.5.7-hotfix（2026-11-30，ASR 失败后无法重试，待用户确认）
+
+- 用户反馈：语音识别到 `3/4` 后显示「未识别到语音」，对话框只有「关闭 / 识别画面字幕」，无法重新语音识别。
+- 根因 1：`AsrWorkSelectionPolicy` 只看阶段优先级，`SUCCEEDED` 与 `FAILED` 同级；同名 Work 被 REPLACE 后，旧的 `SUCCEEDED(cueCount=0)` 记录会盖掉新的 `FAILED`，于是失败被显示成「未识别到语音」。改为先比 `WorkInfo.generation`，再比阶段优先级；新增 2 单测。
+- 根因 2：`AsrDialog` 在 `done`（含 `failed` 与零字幕）时主按钮固定为「识别画面字幕」，没有 ASR 重试入口。新增 `AsrDialogActions` 纯逻辑：`failed` / `cancelled` / 零字幕 → 主按钮「重新生成」，「识别画面字幕」降为次按钮；有字幕 → 「查看字幕」；运行中禁用。新增 4 单测。
+- 根因 3：部分分块成功但质量过滤后零可用片段时，Worker 仍返回 `success(0)`，既误导又会留下旧成功记录。新增 `AsrResultPolicy.failureReason()`：全块失败 → 「语音识别失败」，零可用 → 「未识别到有效语音」，均按失败上报；3 单测。
+- `AsrProgressMapper` 失败/零字幕文案统一提示「可重新生成」；更新 2 单测断言。
+- 用户后续截图「解码音频 100% 5%」长时间不动：根因是解码完成后到首块识别前要加载 100MB+ 模型，旧代码没有上报新阶段，UI 一直显示解码文案。Worker 现在依次上报「加载语音模型…」→「模型已加载，正在预热第一段…」，区分慢加载与假死。
+- 两个百分比说明：画面左上「语音字幕」是 ASR 总进度（0–5% 解码音频、5–50% 语音识别 `i/n`、50–100% 翻译）；画面顶部居中「硬字幕识别」是 OCR 抽帧段落进度（第 x/y 段）；对话框内进度与「语音字幕」是同一个 ASR 百分比。
+- tiny 模型停在「1/4 16%」误读澄清：`5 + 1*45/4 = 16`，进度在分块**完成后**才推进，16% 表示第一块已结束、第二块正在跑；27% 表示第二块已结束。不是卡死。Worker 现改为分块**开始前**上报「模型已加载，正在识别第 1 段…」/「语音识别 N/M（进行中）」，完成后上报「本段 {costMs/1000}s」；并打 `asr chunk i localSegments=N costMs=X` 日志定位慢块。tiny 正常单块 <10s，某块几十秒说明该段 token/幻觉多而非死锁。未改线程策略（8 线程上限保留），待耗时日志确认后再定。
+- 用户导出崩溃日志为空（CrashLogStore 只抓 Java 未捕获异常，native 耗时不记录），确认是慢而非崩。按用户要求替换 `AsrModel` 三档为 **q8_0 量化版**：tiny 43.5MB / base 81.8MB / small 264MB（原 f16 为 77.7/148/488MB），内存带宽减半。语言策略是 `auto`，故用多语言 q8_0 而非 `.en` 专用版。新增 2 单测校验文件名/URL 一致与量化格式。旧 f16 文件名不再识别，用户需在设置里重新下载（约 43MB）；目录里旧 f16 文件残留不会自动删除，可手动清理。
+
+验收清单：
+- [x] `:app:testDebugUnitTest :app:assembleDebug -PincludeEmulatorAbi=true` 成功，295/295 单测通过。
+- 用户问「本段 Xs 在哪看」：显示在画面左上「语音字幕」浮层的阶段文字、生成字幕对话框的进度文字。但完成瞬间上报会被下一块的「进行中」立刻覆盖，来不及看。改为每块开始时带「上段 Xs」，耗时持续可见（静音块记 0s）。
+- 用户四张截图（18:01-18:03）：tiny q8_0 每块仍 30-40s（16%→27%→38%），4/4 后「生成失败」。两份崩溃日志均为空 → native/Work 逻辑失败，不是 Java 崩溃。诊断黑洞：`AsrProgressMapper` FAILED 分支固定文案吞掉 Worker 原因。修复：① Worker 失败原因写入 outputData `asr_failure_reason`（progress 异步可能丢），`AsrViewModel` FAILED 时优先读它；② mapper FAILED 透传具体原因；③ 音频解码失败补「视频可能无音轨」；④ 新增 `AsrDurationPolicy`：元数据 durationMs=0 时用 MediaMetadataRetriever 读真实时长兜底（截图视频 91s 却按默认 120s 切出空白块→Whisper 幻觉→零可用），3 单测。
+- [x] debug 包归档 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-retry-debug.apk`（76,392,740 字节，SHA-256 `52e28f564a243d07a1ffbc4d83d904d2d42a2c5802e3c638c3095cd4bd7fa208`），302/302 单测通过。
+- 用户 6 张截图（18:14-18:18）+ 第三份空崩溃日志：tiny q8_0 每块耗时 **49s / 42s / 43s**（正常应 <10s），耗时持续显示生效；但失败文案仍是通用「生成失败」。根因：`AsrDialog` 的 `failed` 分支硬编码文案，完全不读 `progress.stage`——上一轮失败原因透传的最后一公里漏了。新增 `AsrDialogText.failure()` 拼装具体原因并抽成纯函数，2 单测；Dialog 改用该函数。现在失败会显示「未识别到有效语音，可重新生成；…」等真实原因。
+- **ASR 慢的真正根因**：CMake 里 `-O3` 只加在 `vidlingo_whisper` target（只编译 asr_jni.cpp + whisper.cpp 调度层），真正做矩阵乘法的 `ggml-base` / `ggml-cpu` / `ggml` 是独立 target；AGP debug 传 `CMAKE_BUILD_TYPE=Debug`，ggml 走 **-O0**。用 `compile_commands.json` 实证：`ggml-quants.c` 无 `-O3`。修复：CMake 在 `FetchContent_MakeAvailable(ggml)` 后给 `ggml` / `ggml-base` / `ggml-cpu` target 统一加 `-O3`（纯编译优化、零 ABI 风险）。重建后 compile_commands 确认 arm64 与 x86_64 的 `ggml-quants.c` 均带 `-O3`。
+- 关于 dotprod：交叉编译时 ggml 的 `check_cxx_source_runs` 跑不了目标架构程序，`GGML_MACHINE_SUPPORTS_dotprod` 探测失败，`GGML_CPU_ARM_ARCH` 为空 → q8_0 量化点积退化为 int16 NEON 模拟（代码实证 quants.c 的 `#else` 分支）。静态启用 `armv8.2-a+dotprod` 会让 ARMv8.0 老设备 SIGILL 崩溃；`GGML_CPU_ALL_VARIANTS` 又强制 `GGML_BACKEND_DL`（dlopen 多 so，与 release `-fvisibility=hidden --exclude-libs` 冲突）。两者风险过高，本轮不动，另立任务评估运行时分发。
+- [x] debug 包归档 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-retry-debug.apk`（75,976,729 字节，SHA-256 `10696d445f569ed1e063e0598df4f23262ff022ba91053cefcb792ef53c8f5ae`），304/304 单测通过。
+- [ ] 真机：装新包重跑，确认 ① 失败时显示具体原因；② ggml `-O3` 后 tiny 每块耗时应显著下降（目标 <10s）。若仍 40s+，再评估 dotprod 运行时分发。
+- [ ] 未升版本（仍 v3.5.7 / versionCode 30）、未重出 Release、未提交 GitHub，等待用户确认。
+
+### ASR "未识别到有效语音" 根因定位 + 诊断日志（2026-11-30 晚）
+
+- 用户 4 张截图（18:35）显示 tiny q8_0 每块 2–4s（速度已修好）、4/4 跑完却「未识别到有效语音」；导出的崩溃日志为「（暂无崩溃日志）」。
+- **结论：不是崩溃，也不是重试逻辑问题**——`CoroutineWorker` 判定零可用片段后正常 `Result.failure()`，`CrashLogStore` 只抓未捕获异常，所以崩溃日志必然为空。
+- 模拟器复现完整链路（debug 包 + 预置模型 + `DebugAsrReceiver`）：`durationMs metadata=0 probed=91917 resolved=91917` → `pcm bytes=2941344` → `asr chunks=4` → `whisper_full code=0`（识别无错）但 `segments=0`。即 Whisper 把每一整块都判成无语音（默认 `no_speech_thold=0.6` 且 `logprob_thold=-1.0` 同时满足即丢弃分段）。
+- 对照实验：临时放宽 `no_speech_thold=0.95` / `logprob_thold=-2.0` 后每段 `segments=1`，但文本是 `[Birds]` / `(crying)` / `[music]` / `(crickets chirping)`，仍被 `AsrQuality` 全部过滤为零可用。证明 re.mp4 的 AAC 音轨（44.1kHz、91.9s）是纯环境音/背景音，无语音内容；放宽阈值只会注入幻觉并多耗 CPU，**已回退阈值改动**。
+- 用户视频是硬字幕短剧，正确路径是「识别画面字幕」（OCR），ASR 无能为力；失败对话框现已有该次按钮。
+- 交付价值：用户无法导出 adb logcat，只能导出「崩溃日志」。因此新增 `CrashLogStore.appendDiagnostic()`，把 ASR 关键状态写进**同一个可导出文件** `diag-asr.txt`（单文件滚动 ≤64KB，不占 5 份崩溃日志配额，避免按秒分文件被 prune 冲掉 start/失败原因）。Worker 的 start、时长兜底、PCM 字节、分块数、每块 `localSegments/costMs/text`、总数、可用数、最终失败原因全部落盘。`isLogFile()` 抽纯函数 + 2 单测。
+- 模拟器验收：诊断日志完整 12 行，末行 `ASR FAILED reason=未识别到有效语音 chunks=4 failedChunks=0 raw=0 usable=0`；用户下次失败后在设置页「导出崩溃日志」即可拿到全部诊断，无需 adb。
+- [x] 306/306 单测通过；debug 包 `deliverables/v3.5.7-hotfix/Fern-v3.5.7-asr-diagnostic-debug.apk`（77,145,985 字节，SHA-256 `fa5038af91bf48aa2cd93e70594a5cf2a242e9f592f2700c8ae3790f628b0cfe`）。
+- [ ] 未升版本、未重出 Release、未提交 GitHub，等待用户确认。
+
 ## 📦 v3.5.7 正式版（2026-11-30）
 
 - versionCode=30 / versionName=3.5.7；Room DB 11 不变；release 仅 arm64-v8a，R8 + shrinkResources。

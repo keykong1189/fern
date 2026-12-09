@@ -252,11 +252,11 @@ class AsrSubtitleWorker(
                 if (keyterms.isNotEmpty()) {
                     diag("asr keyterms corrected=${corrected.indices.count { corrected[it].text != segments[it].text }}")
                 }
+                // 切分权 100% 集中在 SpeakerAwareCueBuilder（标点+换人+500ms兜底）。
+                // 这里只做幻觉过滤与去重，不再按词表/字数/时长强行切句。
                 val filtered = AsrQuality.usableSegments(corrected)
                     .map { it.copy(text = AsrQuality.collapseIntraSentenceRepeat(it.text)) }
-                val dialogueSplit = filtered.flatMap(MoonshineDialogueSplit::split)
-                val split = AsrQuality.splitLongSegments(dialogueSplit)
-                val deduped = AsrQuality.dedupeOverlap(AsrQuality.dedupeRepeats(split))
+                val deduped = AsrQuality.dedupeOverlap(AsrQuality.dedupeRepeats(filtered))
 
                 report(progress(49, "校准字幕边界…"))
                 val silences = scanSilences(source, decodedDurationMs)
@@ -269,7 +269,7 @@ class AsrSubtitleWorker(
                     val before = deduped.getOrNull(index)
                     before != null && (seg.startMs != before.startMs || seg.endMs != before.endMs)
                 }
-                diag("asr quality raw=${segments.size} filtered=${filtered.size} dialogueSplit=${dialogueSplit.size} split=${split.size} usable=${usable.size} pauses=${silences.size} snapped=$moved")
+                diag("asr quality raw=${segments.size} filtered=${filtered.size} usable=${usable.size} pauses=${silences.size} snapped=$moved")
                 AsrPerfLog.stage(
                     applicationContext, perfT0, "boundaryDone",
                     "pauses=${silences.size} snapped=$moved usable=${usable.size}",
@@ -324,50 +324,16 @@ class AsrSubtitleWorker(
                         val words = punctResult.words
                         diag("punctuation breaks=${punctResult.breaks.size} words=${words.size}")
 
-                        var cueCentroids: List<FloatArray>? = null
-                        var cueVectors: List<FloatArray> = emptyList()
-                        val wordEmbeddings = if (timelineSpeakerCount == 1) {
-                            val embeddingEngine = EmbeddingEngine(DiarizationModels.get(applicationContext).embedding)
-                            val pcmFile = File(pcmPath)
-                            // cue 级 embedding 更稳，先用 5 词 cue 求出两个说话人质心。
-                            cueVectors = fa.segments.map { seg ->
-                                val s = (seg.startMs - 100L).coerceAtLeast(0L)
-                                val d = (seg.endMs - seg.startMs + 200L).coerceAtLeast(200L)
-                                embeddingEngine.embed(Pcm16Mono.readFloat(pcmFile, s, d))
-                            }
-                            if (cueVectors.size >= 4) {
-                                var idx = 0
-                                val use = CueSpeakerSplitter.split(
-                                    cues = fa.segments.map { CueSpeakerSplitter.CueAudio(it.startMs, it.endMs) },
-                                    source = CueSpeakerSplitter.EmbeddingSource { _, _ -> cueVectors[idx++] },
-                                )
-                                if (use != null && use.distinct().size == 2) {
-                                    cueCentroids = (0 until 2).map { j ->
-                                        val members = cueVectors.filterIndexed { i, _ -> use[i] == j }
-                                        val sum = FloatArray(members[0].size) { v ->
-                                            members.sumOf { it[v].toDouble() }.toFloat()
-                                        }
-                                        val norm = kotlin.math.sqrt(sum.sumOf { (it * it).toDouble() }).toFloat()
-                                        if (norm > 1e-8f) sum.map { it / norm }.toFloatArray() else sum
-                                    }
-                                }
-                            }
-                            words.map { w ->
-                                val s = (w.startMs - 100L).coerceAtLeast(0L)
-                                val d = (w.endMs - w.startMs + 200L).coerceAtLeast(200L)
-                                embeddingEngine.embed(Pcm16Mono.readFloat(pcmFile, s, d))
-                            }
+                        // 单人 timeline 不做说话人细分（避免假换人触发切分），统一 spk=0。
+                        val labels = if (timelineSpeakerCount == 1) {
+                            IntArray(words.size) { 0 }
                         } else {
-                            null
-                        }
-                        val labels = WordSpeakerAssigner.assign(
-                            words = words,
-                            timeline = speakerTimeline,
-                            embeddings = wordEmbeddings,
-                            centroids = cueCentroids,
-                        )
-                        if (cueCentroids == null) {
-                            diag("word speaker split skipped: cue centroids unavailable")
+                            WordSpeakerAssigner.assign(
+                                words = words,
+                                timeline = speakerTimeline,
+                                embeddings = null,
+                                centroids = null,
+                            )
                         }
                         if (labels == null) {
                             diag("word speaker split skipped: assigner returned null")
@@ -377,21 +343,7 @@ class AsrSubtitleWorker(
                                 words = words.mapIndexed { i, w ->
                                     SpeakerAwareCueBuilder.SpeakerWord(w, labels[i])
                                 },
-                                segmentBoundaries = usable.map { it.startMs },
-                                punctuationBreaks = punctResult.breaks,
-                            ).let { built ->
-                                val reassigned = run {
-                                    val centers = cueCentroids
-                                    if (centers != null && cueVectors.size == built.size) {
-                                        CueSpeakerReassigner.reassign(built, cueVectors, centers)
-                                    } else {
-                                        built
-                                    }
-                                }
-                                // P1.5: 吸收 segment 边界/标点/换人叠加产生的 1~2 词碎片，
-                                // 避免整条词级路径被 badCues 兜底拒绝。
-                                CueFragmentMerger.merge(reassigned)
-                            }
+                            )
                             // 允许 3~4 词短句；只拒绝大量 1~2 词碎片，且回应词不算碎片。
                             val responseWords = setOf("what", "oh", "well", "yes", "no", "all", "right", "okay")
                             val badCues = rebuilt.count { c ->
@@ -429,13 +381,7 @@ class AsrSubtitleWorker(
                 tAlignDone = SystemClock.elapsedRealtime()
                 if (isStopped) return@withContext Result.success()
 
-                // FA 逐段对齐，失败段整段回退会留下 17~20 词超长 cue（多句合并），
-                // 这里按词数兜底切分；FA 成功段已 ≤5 词不受影响。
-                if (!speakerAwareCues) {
-                    val beforeLongSplit = aligned.size
-                    aligned = AsrLongCueSplit.apply(aligned, silences)
-                    diag("long cue split $beforeLongSplit -> ${aligned.size}")
-                }
+                // 不再按词数/时长强行切分——长句交 SpeakerAwareCueBuilder 兜底。
 
                 // 真机实测 Moonshine 分段起点系统性偏早 ~210ms，整体后移使字幕与语音对齐。
                 val shifted = AsrTimingShift.apply(
@@ -622,6 +568,7 @@ class AsrSubtitleWorker(
         const val KEY_FORCE_DIARIZATION_FAILURE = "debug_force_diarization_failure"
         const val WORK_NAME_PREFIX = "asr_"
         private const val MODEL_NAME = "moonshine-base"
+
         fun tagFor(mediaId: String): String = "$WORK_NAME_PREFIX$mediaId"
     }
 }

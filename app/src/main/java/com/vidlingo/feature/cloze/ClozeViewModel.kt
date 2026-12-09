@@ -38,6 +38,7 @@ class ClozeViewModel @Inject constructor(
     }
 
     fun onRevealed(word: String, mediaItemId: String, cue: Cue) {
+        ClozeTelemetry.markRevealed(word)
         viewModelScope.launch(dispatchers.io) {
             srsRepository.recordClozeFailure(word, mediaItemId, cue, System.currentTimeMillis())
         }

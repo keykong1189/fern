@@ -59,6 +59,7 @@ object PlayerMenuCatalog {
         hasBbox: Boolean = false,
         hasHardCues: Boolean = false,
         hardMaskVisible: Boolean = false,
+        hasCueAlignment: Boolean = false,
     ): List<PlayerMenuEntry> = when (page) {
         PlayerMenuPage.ROOT -> listOf(
             PlayerMenuEntry("倍速", page = PlayerMenuPage.SPEED, hint = speedLabel(currentSpeed)),
@@ -105,6 +106,9 @@ object PlayerMenuCatalog {
             add(PlayerMenuEntry("字幕脚本", action = PlayerMoreAction.SCRIPT))
             add(PlayerMenuEntry("字幕查找", action = PlayerMoreAction.SEARCH_CUE))
             add(PlayerMenuEntry("跳过空白（跳到下一句）", action = PlayerMoreAction.SKIP_BLANK))
+            if (hasCueAlignment) {
+                add(PlayerMenuEntry("恢复全部对齐", action = PlayerMoreAction.RESET_CUE_ALIGNMENT))
+            }
             add(PlayerMenuEntry("字幕模式：精听 / 盲听 / 验证", action = PlayerMoreAction.SUBTITLE_MODE))
             add(PlayerMenuEntry("切换播放形态", action = PlayerMoreAction.SWITCH_KIND))
             // 「高级设置」分组：低频辅助功能集中于此。
@@ -120,6 +124,7 @@ object PlayerMenuCatalog {
             add(PlayerMenuEntry("编辑字幕", action = PlayerMoreAction.SCRIPT, group = ADVANCED_GROUP))
             add(PlayerMenuEntry("导入外挂字幕", action = PlayerMoreAction.IMPORT_SUBTITLE, group = ADVANCED_GROUP))
             add(PlayerMenuEntry("生成字幕（本机 ASR）", action = PlayerMoreAction.GENERATE_SUBTITLE, group = ADVANCED_GROUP))
+            add(PlayerMenuEntry("清除语音识别字幕", action = PlayerMoreAction.CLEAR_ASR_CUES, group = ADVANCED_GROUP))
             // v3.5.4：已有框选时，入口文案即时切为「重新框选 / 清除框选」，不再平铺一个模糊的「拖框」。
             add(
                 PlayerMenuEntry(

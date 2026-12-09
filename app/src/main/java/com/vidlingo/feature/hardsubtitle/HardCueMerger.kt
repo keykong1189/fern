@@ -110,7 +110,8 @@ object HardCueMerger {
      * 直接取最长会把叠加的乱码/重复片段写进字幕。
      */
     fun pickBestText(texts: List<String>): String {
-        val cleaned = texts.map { it.trim() }.filter { it.isNotBlank() }
+        // 统一走文本清洗：写库与展示同源，旧库数据也由 HardCueDisplay 再清洗一次。
+        val cleaned = texts.map(OcrTextCleanup::clean).filter { it.isNotBlank() }
         if (cleaned.isEmpty()) return ""
         if (cleaned.size == 1) return cleaned.first()
         val lengths = cleaned.map { it.length }.sorted()

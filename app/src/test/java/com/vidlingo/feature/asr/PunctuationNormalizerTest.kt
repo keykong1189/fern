@@ -3,20 +3,22 @@ package com.vidlingo.feature.asr
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/**
+ * 纯字面规整单测：大小写、标点形状、缩写逗号、句尾逗号。
+ * 不测任何词表删除逻辑——那部分已前移到 SpeakerAwareCueBuilder 按停顿判定。
+ */
 class PunctuationNormalizerTest {
 
     @Test
-    fun `period before single letter downgrades to comma`() {
-        // 真机瑕疵 "keep your stuff. I" → "keep your stuff, I"
+    fun `period after single letter downgrades to comma`() {
         assertEquals(
-            "Hit everything where you usually keep your stuff I",
-            PunctuationNormalizer.clean("hit everything where you usually keep your stuff. I"),
+            "Keep your stuff, I",
+            PunctuationNormalizer.clean("keep your stuff. I"),
         )
     }
 
     @Test
-    fun `mid sentence capital letters forced lowercase`() {
-        // 真机瑕疵 "What I didn't say Anything wrong" → "...anything wrong"（句首保留、 pronoun I 保留）
+    fun `non sentence initial words are lowercased`() {
         assertEquals(
             "What I didn't say anything wrong",
             PunctuationNormalizer.clean("What I didn't say Anything wrong"),
@@ -25,7 +27,6 @@ class PunctuationNormalizerTest {
 
     @Test
     fun `period after response phrase downgrades to comma`() {
-        // 真机瑕疵 "All right. Birthday girl" → "All right, birthday girl"
         assertEquals(
             "All right, birthday girl",
             PunctuationNormalizer.clean("All right. Birthday girl"),
@@ -33,7 +34,7 @@ class PunctuationNormalizerTest {
     }
 
     @Test
-    fun `sentence start re-capitalized after real period`() {
+    fun `sentence start is capitalized`() {
         assertEquals(
             "I bought snacks. Birthday girl",
             PunctuationNormalizer.clean("i bought snacks. birthday girl"),
@@ -41,15 +42,15 @@ class PunctuationNormalizerTest {
     }
 
     @Test
-    fun `standalone I pronoun stays capitalized`() {
+    fun `legitimate sentence punctuation stays`() {
         assertEquals(
-            "I knew those two I was wrong",
+            "I knew those two, I was wrong",
             PunctuationNormalizer.clean("I knew those two. I was wrong"),
         )
     }
 
     @Test
-    fun `question marks and exclamation preserved`() {
+    fun `question and exclamation marks stay`() {
         assertEquals(
             "See if there's anything on the table you like?",
             PunctuationNormalizer.clean("see if there's anything on the table you like?"),
@@ -58,98 +59,32 @@ class PunctuationNormalizerTest {
     }
 
     @Test
-    fun `punctuation after fragile word is dropped`() {
-        // 盲测机械感：To, the heart / Are I. And me / brush my, teeth
+    fun `punctuation after comma phrase kept as word shape only`() {
+        // 纯字面规整不再删词表标点；逗号保留，仅大小写规整。
         assertEquals(
-            "To the heart",
+            "To, the heart",
             PunctuationNormalizer.clean("To, the heart"),
         )
+    }
+
+    @Test
+    fun `trailing comma is dropped`() {
+        assertEquals("With a friend", PunctuationNormalizer.clean("with a friend,"))
+    }
+
+    @Test
+    fun `multiple sentence boundaries capitalized`() {
         assertEquals(
-            "Are I and me",
-            PunctuationNormalizer.clean("Are I. And me"),
-        )
-        assertEquals(
-            "Brush my teeth",
-            PunctuationNormalizer.clean("brush my, teeth"),
+            "I bought snacks, I knew it. That is art",
+            PunctuationNormalizer.clean("I bought snacks. i knew it. that is art"),
         )
     }
 
     @Test
-    fun `comma before preposition or article is dropped`() {
-        // 盲测机械感：Welcome to, ask a teacher / Going, to wash
-        assertEquals(
-            "Welcome to ask a teacher",
-            PunctuationNormalizer.clean("Welcome to, ask a teacher"),
-        )
-        assertEquals(
-            "Going to wash",
-            PunctuationNormalizer.clean("Going, to wash"),
-        )
-    }
-
-    @Test
-    fun `legitimate sentence end punctuation stays`() {
-        // 实词后的句号/问号是合法句尾，不能删
-        assertEquals(
-            "I bought snacks that is art.",
-            PunctuationNormalizer.clean("I bought snacks. That is art."),
-        )
+    fun `question mark kept mid text`() {
         assertEquals(
             "Do you know how difficult this guy was today?",
             PunctuationNormalizer.clean("do you know how difficult this guy was today?"),
-        )
-    }
-
-    @Test
-    fun `punctuation before function word is dropped`() {
-        // 标点切在介词/冠词/助动词前 → 删标点
-        // use? I → use I; to your? Question → to your Question; Trying? To → Trying To
-        assertEquals(
-            "Use I or me for example",
-            PunctuationNormalizer.clean("use? I or me for example"),
-        )
-        assertEquals(
-            "To your question",
-            PunctuationNormalizer.clean("to your? Question"),
-        )
-        assertEquals(
-            "Trying to avoid",
-            PunctuationNormalizer.clean("Trying? To avoid"),
-        )
-    }
-
-    @Test
-    fun `punctuation after auxiliary verb is dropped`() {
-        // I don't, know → I don't know; let's, look → let's look
-        assertEquals(
-            "I don't know",
-            PunctuationNormalizer.clean("I don't, know"),
-        )
-        assertEquals(
-            "Let's look at a few more sentences",
-            PunctuationNormalizer.clean("let's, look at a few more sentences"),
-        )
-    }
-
-    @Test
-    fun `trailing comma and trailing preposition are dropped`() {
-        // 句尾逗号/介词 → 删
-        assertEquals(
-            "With a friend",
-            PunctuationNormalizer.clean("with a friend,"),
-        )
-        assertEquals(
-            "Switch it off when you come",
-            PunctuationNormalizer.clean("switch it off when you come for"),
-        )
-    }
-
-    @Test
-    fun `period before single letter I still downgrades to comma`() {
-        // 规则一致：任意 ". I" 都降级为逗号（用户规则）
-        assertEquals(
-            "I bought snacks I knew it that is art",
-            PunctuationNormalizer.clean("I bought snacks. i knew it. that is art"),
         )
     }
 }

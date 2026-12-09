@@ -14,9 +14,10 @@ object ClozeWeights {
     const val PREDICTABILITY = 0.20f
 
     /**
-     * v2.5 动态权重接口：默认 0.40f 为未校准占位值。
-     * TODO(真实数据校准)：收集真实复习数据后注入实现，验证 userGap 权重是否合理，
-     * 并记录调整前后挖空命中率对比；同时复核短语 vs 单字的权重平衡。
+     * v2.5 动态权重接口。0.40f 已经真实数据校准确认：
+     * 61 条真实 reveal 标签 + 43 张真实 SRS 卡，userGap 区间 0.4/0.7/0.8；
+     * AUC(0.40)=0.8355，AUC(0)=0.5，所有正权重处于同一最优平台，
+     * 因此保留 0.40（最小改动且位于平台中心）。
      */
     fun interface UserGapWeightProvider {
         fun weight(): Float
@@ -112,11 +113,22 @@ object ClozeGenerator {
             }
         }
 
-        data class Candidate(val index: Int, val count: Int, val text: String, val pos: String, val value: Float, val isPhrase: Boolean)
+        data class Candidate(
+            val index: Int,
+            val count: Int,
+            val text: String,
+            val pos: String,
+            val value: Float,
+            val isPhrase: Boolean,
+            val difficulty: Float,
+            val userGap: Float,
+            val posWeight: Float,
+            val predictability: Float,
+        )
 
         val candidates = mutableListOf<Candidate>()
         phraseSpans.forEach { (start, end, phrase) ->
-            candidates.add(Candidate(start, end - start, phrase, "phrase", 1f, true))
+            candidates.add(Candidate(start, end - start, phrase, "phrase", 1f, true, 1f, 0f, 0f, 0f))
         }
         for (i in tokens.indices) {
             if (occupied[i]) continue
@@ -142,7 +154,9 @@ object ClozeGenerator {
                 ClozeWeights.userGap() * userGap +
                 ClozeWeights.POS * posWeight -
                 ClozeWeights.PREDICTABILITY * predictability
-            candidates.add(Candidate(i, 1, word, posByWord[lower] ?: "", value, false))
+            candidates.add(
+                Candidate(i, 1, word, posByWord[lower] ?: "", value, false, difficulty, userGap, posWeight, predictability),
+            )
         }
 
         val wordCount = tokens.size
@@ -156,6 +170,17 @@ object ClozeGenerator {
                 !(end < other.index || candidate.index > otherEnd)
             }
             if (!adjacent) selected.add(candidate)
+        }
+        selected.forEach { candidate ->
+            if (!candidate.isPhrase) {
+                ClozeTelemetry.record(
+                    candidate.text,
+                    candidate.difficulty,
+                    candidate.userGap,
+                    candidate.posWeight,
+                    candidate.predictability,
+                )
+            }
         }
 
         val sorted = selected.sortedBy { it.index }

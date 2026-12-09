@@ -16,6 +16,10 @@ interface CueDao {
     @Query("SELECT DISTINCT mediaItemId FROM cue WHERE source = 'ASR'")
     suspend fun asrMediaIds(): List<String>
 
+    /** 诊断导出：全量 cue，按媒体+时间排序。 */
+    @Query("SELECT * FROM cue ORDER BY mediaItemId, startMs")
+    suspend fun all(): List<CueEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(cues: List<CueEntity>)
 

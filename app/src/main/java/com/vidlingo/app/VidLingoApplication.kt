@@ -3,8 +3,12 @@ package com.vidlingo.app
 import android.app.Application
 import android.content.Intent
 import android.util.Log
+import com.vidlingo.core.asr.MoonshineTranscriber
 import com.vidlingo.core.crash.CrashLogStore
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @HiltAndroidApp
 class VidLingoApplication : Application() {
@@ -25,6 +29,11 @@ class VidLingoApplication : Application() {
                 })
             }
             // 不主动退出进程：留一个可重试的界面，本地数据不受影响。
+        }
+        // 后台预热 141MB 模型资产：用户点「开始生成」时只做 load，不再等复制。
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { MoonshineTranscriber(applicationContext).warmUpAssets() }
+                .onFailure { Log.w("VidLingoWarmUp", "model assets warm-up failed", it) }
         }
     }
 }

@@ -121,7 +121,7 @@ object Migrations {
     /**
      * 6→7：模块 12 ASR 字幕来源标记。
      * 改了什么：cue 表加 source 列，默认 SUBTITLE，旧外挂字幕保持原语义。
-     * 为什么：Whisper 生成的 Cue 需要标记为 ASR，便于区分/覆盖且不污染外挂字幕。
+     * 为什么：ASR 生成的 Cue 需要标记为 ASR，便于区分/覆盖且不污染外挂字幕。
      */
     val MIGRATION_6_7 = object : Migration(6, 7) {
         override fun migrate(db: SupportSQLiteDatabase) {
@@ -214,6 +214,17 @@ object Migrations {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE media_items ADD COLUMN contentKind TEXT NOT NULL DEFAULT 'LONG_FORM'")
             db.execSQL("UPDATE media_items SET contentKind = 'SHORT_DRAMA' WHERE width > 0 AND height > width")
+        }
+    }
+
+    /**
+     * 11→12：cue 增加说话人标签列。旧字幕保持 NULL（不贴标签），
+     * 不做 UPDATE/DROP/DELETE，字幕文本与时间轴一行不动。
+     */
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE cue ADD COLUMN speakerId INTEGER")
+            db.execSQL("ALTER TABLE cue ADD COLUMN speakerConfidence REAL")
         }
     }
 

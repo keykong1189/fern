@@ -11,13 +11,13 @@ class HardSubtitleSamplingPolicyTest {
     }
 
     @Test
-    fun `one hour video drops to half frame per second and still covers full duration`() {
+    fun `one hour video keeps one frame per second and still covers full duration`() {
         val durationMs = 60 * 60_000L
         val step = HardSubtitleSamplingPolicy.frameStepMs(durationMs)
-        val frames = HardSubtitleSamplingPolicy.frameCount(durationMs, 3_600)
+        val frames = HardSubtitleSamplingPolicy.frameCount(durationMs, 7_200)
 
-        assertEquals(HardSubtitleSamplingPolicy.COARSE_STEP_MS, step)
-        assertEquals(1_800, frames)
+        assertEquals(HardSubtitleSamplingPolicy.MEDIUM_STEP_MS, step)
+        assertEquals(3_600, frames)
         assertTrue((frames - 1) * step < durationMs)
         assertTrue(frames * step >= durationMs)
     }
@@ -37,5 +37,16 @@ class HardSubtitleSamplingPolicyTest {
     fun `medium videos use one frame per second`() {
         assertEquals(HardSubtitleSamplingPolicy.MEDIUM_STEP_MS, HardSubtitleSamplingPolicy.frameStepMs(30 * 60_000L))
         assertEquals(1_800, HardSubtitleSamplingPolicy.frameCount(30 * 60_000L, 3_600))
+    }
+
+    @Test
+    fun `57 minute video no longer drops to two second sampling`() {
+        val durationMs = 57 * 60_000L + 2_000L
+        val step = HardSubtitleSamplingPolicy.frameStepMs(durationMs)
+        val frames = HardSubtitleSamplingPolicy.frameCount(durationMs, 7_200)
+
+        assertEquals(HardSubtitleSamplingPolicy.MEDIUM_STEP_MS, step)
+        assertEquals(3_422, frames)
+        assertTrue(frames * step >= durationMs)
     }
 }

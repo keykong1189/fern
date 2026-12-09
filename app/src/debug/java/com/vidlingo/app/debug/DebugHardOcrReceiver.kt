@@ -36,9 +36,10 @@ class DebugHardOcrReceiver : BroadcastReceiver() {
             intent.getFloatExtra("w", 0.92f),
             intent.getFloatExtra("h", 0.28f),
         )
+        val forceMmr = intent.getBooleanExtra("force_mmr", true)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             ep.settingsRepository().setHardSubtitleBbox(mediaId, box)
-            ep.hardSubtitleScheduler().enqueue(mediaId)
+            ep.hardSubtitleScheduler().enqueue(mediaId, forceMmr = forceMmr)
         }
     }
 

@@ -4,7 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
-/** 版本 11：media_items 加 contentKind（长视频/短剧分流）；旧数据不丢。 */
+/** 版本 12：cue 加 speakerId / speakerConfidence（Diarization 标签）；旧数据不丢。 */
 @Database(
     entities = [
         MediaItem::class,
@@ -19,7 +19,7 @@ import androidx.room.TypeConverters
         PlantState::class,
         PlantCollection::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

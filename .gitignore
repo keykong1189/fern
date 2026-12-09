@@ -35,3 +35,12 @@ captures/
 *.tflite
 *.log
 *.hprof
+
+# 模型/二进制资源：本地保留，不入库（通过下载渠道获取）
+*.ort
+*.onnx
+*.tflite
+*.alimdl
+*.mat
+*.aar
+app/src/androidTest/assets/diarization/*.pcm

@@ -1,5 +1,6 @@
 package com.vidlingo.core.mastery
 
+import com.vidlingo.core.text.EnglishTokenizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -17,6 +18,7 @@ class CefrLexiconTest {
         "observe" to CefrLevel.B2, "distance" to CefrLevel.B1, "preserve" to CefrLevel.B2,
         "debate" to CefrLevel.B2, "reluctant" to CefrLevel.C1, "abandon" to CefrLevel.B2,
         "mystery" to CefrLevel.B1, "flourish" to CefrLevel.C1, "neglect" to CefrLevel.B2,
+        "memorize" to CefrLevel.B2, "wildflower" to CefrLevel.A1,
         "examine" to CefrLevel.B1, "cultivate" to CefrLevel.C1, "familiar" to CefrLevel.B1,
         "crop" to CefrLevel.B1, "farmer" to CefrLevel.A2, "path" to CefrLevel.A1,
         "go" to CefrLevel.A1, "be" to CefrLevel.A1, "have" to CefrLevel.A1,
@@ -27,48 +29,9 @@ class CefrLexiconTest {
         "the" to CefrLevel.A1, "to" to CefrLevel.A1, "of" to CefrLevel.A1,
     )
 
-    private fun lookup(word: String): CefrLevel? {
-        val w = word.lowercase().trim()
-        levels[w]?.let { return it }
-        return when (w) {
-            "went", "gone" -> levels["go"]
-            "was", "were", "been" -> levels["be"]
-            "had" -> levels["have"]
-            "did" -> levels["do"]
-            "said" -> levels["say"]
-            "took" -> levels["take"]
-            "made" -> levels["make"]
-            "came" -> levels["come"]
-            "got" -> levels["get"]
-            "men" -> levels["man"]
-            "women" -> levels["woman"]
-            "children" -> levels["child"]
-            "their", "them" -> levels["they"]
-            "observed" -> levels["observe"]
-            "distant" -> levels["distance"]
-            "preserved" -> levels["preserve"]
-            "debated" -> levels["debate"]
-            "reluctantly" -> levels["reluctant"]
-            "abandoned" -> levels["abandon"]
-            "mysterious" -> levels["mystery"]
-            "flourished" -> levels["flourish"]
-            "neglected" -> levels["neglect"]
-            "examined" -> levels["examine"]
-            "cultivated" -> levels["cultivate"]
-            "unfamiliar" -> levels["familiar"]
-            "crops" -> levels["crop"]
-            "farmers" -> levels["farmer"]
-            "wildflowers", "pathway" -> levels["path"]
-            else -> when {
-                w.endsWith("ies") -> levels[w.dropLast(3) + "y"]
-                w.endsWith("es") -> levels[w.dropLast(2)]
-                w.endsWith("s") -> levels[w.dropLast(1)]
-                w.endsWith("ed") -> levels[w.dropLast(2)] ?: levels[w.dropLast(1)]
-                w.endsWith("ing") -> levels[w.dropLast(3)]
-                else -> null
-            }
-        }
-    }
+    /** 与 CefrLexicon.levelOf 同款查表：走统一的 EnglishTokenizer 候选规则。 */
+    private fun lookup(word: String): CefrLevel? =
+        EnglishTokenizer.candidates(word).firstNotNullOfOrNull { levels[it] }
 
     @Test
     fun `100 common words have a non-null level`() {

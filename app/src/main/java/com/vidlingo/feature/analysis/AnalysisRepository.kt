@@ -142,6 +142,11 @@ class AnalysisRepository @Inject constructor(
         cueDao.getForMedia(mediaItemId)
     }
 
+    /** 只删本机语音识别（source=ASR）生成的字幕；外挂字幕与硬字幕 OCR 不受影响。 */
+    suspend fun deleteAsrCues(mediaItemId: String) = withContext(dispatchers.io) {
+        cueDao.deleteForMediaAndSource(mediaItemId, "ASR")
+    }
+
     /** 批量分析：最多 3 并发；已 SUCCESS 的由 analyze() 缓存命中自动跳过。 */
     suspend fun analyzeBatch(
         sentences: List<String>,

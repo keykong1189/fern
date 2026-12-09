@@ -17,6 +17,16 @@
 }
 -keep class com.vidlingo.feature.asr.WhisperJni { *; }
 
+# ---------------- Moonshine AAR（JNI 反射，release 必保） ----------------
+# libmoonshine-jni.so 在 moonshineLoadTranscriberFromFiles 中按字符串名反射访问
+# TranscriberOption.name 等字段（GetFieldID）。R8 一旦把字段名/类名改名，
+# 真机 release 包必现 NoSuchFieldError: no field "name" in TranscriberOption。
+# debug 包不 minify 所以 MuMu 测试从未暴露。必须整包 keep，不参与混淆/裁剪。
+-keep class ai.moonshine.** { *; }
+-keep class ai.moonshine.voice.** { *; }
+-keepnames class ai.moonshine.** { *; }
+-dontwarn ai.moonshine.**
+
 # ---------------- Room ----------------
 -keep class * extends androidx.room.RoomDatabase { <init>(...); }
 -keep @androidx.room.Entity class * { *; }

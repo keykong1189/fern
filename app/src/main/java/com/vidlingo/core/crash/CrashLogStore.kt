@@ -10,6 +10,7 @@ import java.util.Locale
 object CrashLogStore {
     private const val MAX_FILES = 5
     private const val MAX_BYTES = 64 * 1024
+    private const val DIAG_FILE = "diag-asr.txt"
 
     private fun dir(context: Context): File = File(context.filesDir, "crash-logs").apply { mkdirs() }
 
@@ -28,9 +29,30 @@ object CrashLogStore {
         }
     }
 
+    /** 崩溃日志与 ASR 诊断日志都进同一个导出入口；其余文件不暴露。 */
+    fun isLogFile(name: String): Boolean =
+        (name.startsWith("crash-") || name.startsWith("diag-") || name.startsWith("perf-")) &&
+            name.endsWith(".txt")
+
     fun list(context: Context): List<File> =
-        dir(context).listFiles { f -> f.name.startsWith("crash-") && f.name.endsWith(".txt") }
+        dir(context).listFiles { f -> isLogFile(f.name) }
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    /**
+     * ASR 等后台任务的诊断日志：用户无法导出 adb logcat，但设置页的「导出崩溃日志」
+     * 会调 readAll，把这里的内容一起带出去。纯本地、单文件滚动（≤64KB），不占崩溃日志的 5 份配额。
+     * 注意必须单文件追加：按秒分文件会被 prune(5) 冲掉最早的 start 和最后的失败原因。
+     */
+    fun appendDiagnostic(context: Context, tag: String, message: String) {
+        runCatching {
+            val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            val file = File(dir(context), DIAG_FILE)
+            val previous = if (file.exists()) file.readText() else ""
+            val appended = previous + "[$stamp][$tag] $message\n"
+            // 超限保留末尾：最新的阶段与失败原因比开头更有诊断价值。
+            file.writeText(appended.takeLast(MAX_BYTES))
+        }
+    }
 
     fun readAll(context: Context): String = buildString {
         val logs = list(context)
@@ -48,7 +70,8 @@ object CrashLogStore {
     fun clear(context: Context) = list(context).forEach { it.delete() }
 
     private fun prune(context: Context) {
-        val files = list(context)
+        // 只裁剪崩溃日志；诊断日志是单文件滚动，不能按 5 份配额删。
+        val files = list(context).filter { it.name.startsWith("crash-") }
         if (files.size > MAX_FILES) files.drop(MAX_FILES).forEach { it.delete() }
     }
 }

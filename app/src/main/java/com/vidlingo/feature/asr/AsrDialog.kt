@@ -3,16 +3,14 @@ package com.vidlingo.feature.asr
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -24,17 +22,16 @@ import com.vidlingo.core.ui.VidLingoTheme
  */
 @Composable
 fun AsrDialog(
-    states: List<AsrDownloadState>,
-    selected: AsrModel,
     progress: AsrProgress?,
-    onSelect: (AsrModel) -> Unit,
-    onDownload: (AsrModel) -> Unit,
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onViewSubtitles: () -> Unit,
     onUseHardSubtitleOcr: () -> Unit,
     hint: String? = null,
+    translationAvailable: Boolean = true,
+    keyterms: String = "",
+    onKeytermsChange: (String) -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -46,6 +43,20 @@ fun AsrDialog(
                     "画面已有文字字幕请选「识别画面字幕」；只有声音没有文字时用本机语音识别。本地处理、不传云。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                Text(
+                    "语音引擎：Moonshine Base（随包内置，无需下载）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                AsrDialogText.translationHint(translationAvailable)?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 hint?.let {
                     Text(
                         it,
@@ -54,42 +65,18 @@ fun AsrDialog(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                AsrModel.entries.forEach { model ->
-                    val state = states.firstOrNull { it.model == model }
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(
-                            selected = model == selected,
-                            onClick = { onSelect(model) },
-                            label = { Text(model.label) },
-                            modifier = Modifier,
-                        )
-                        val failed = state?.phase in setOf(
-                            AsrDownloadPhase.FAILED, AsrDownloadPhase.TIMED_OUT,
-                        )
-                        val labelText = when {
-                            state?.phase == AsrDownloadPhase.DOWNLOADING -> " ${state.phaseLabel} ${state.progress}%"
-                            state != null -> " ${state.phaseLabel}"
-                            else -> " 未下载"
-                        }
-                        Text(
-                            labelText,
-                            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (state?.downloaded != true) {
-                            TextButton(onClick = { onDownload(model) }) {
-                                Text(if (failed) "重试" else if (state?.running == true) "重新下载" else "下载")
-                            }
-                        }
-                    }
-                }
+                OutlinedTextField(
+                    value = keyterms,
+                    onValueChange = onKeytermsChange,
+                    label = { Text("专名（可选，逗号分隔）") },
+                    placeholder = { Text("Morris, Arthur, Paddy") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
                 when {
                     progress == null -> Text(
-                        "尚未开始生成。下载模型后点「开始生成」，可随时取消。",
+                        "尚未开始生成。Moonshine 已内置，点「开始生成」即可；可随时取消。",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 10.dp),
                     )
@@ -98,11 +85,16 @@ fun AsrDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = 10.dp),
                     )
+                    progress.failed -> Text(
+                        AsrDialogText.failure(progress.stage),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
                     progress.done -> Text(
                         if (progress.cueCount > 0) {
                             "已生成 ${progress.cueCount} 句字幕，点「查看字幕」跳转到列表。"
                         } else {
-                            "${progress.stage}。画面里有文字字幕的话，改用「识别画面字幕」更准确。"
+                            "未识别到语音。可点「重新生成」重试；画面里有文字字幕的话，改用「识别画面字幕」更准确。"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = 10.dp),
@@ -122,22 +114,29 @@ fun AsrDialog(
             }
         },
         confirmButton = {
-            when {
-                progress?.cancelled == true ->
+            when (AsrDialogActions.primary(progress)) {
+                AsrDialogAction.RETRY ->
                     TextButton(onClick = onStart) { Text("重新生成") }
-                progress?.done == true && progress.cueCount > 0 ->
+                AsrDialogAction.VIEW_SUBTITLES ->
                     TextButton(onClick = onViewSubtitles) { Text("查看字幕") }
-                progress?.done == true ->
-                    TextButton(onClick = onUseHardSubtitleOcr) { Text("识别画面字幕") }
-                progress?.running == true ->
+                AsrDialogAction.NONE ->
                     TextButton(onClick = {}, enabled = false) { Text("生成中…") }
-                else ->
+                AsrDialogAction.HARD_OCR ->
+                    TextButton(onClick = onUseHardSubtitleOcr) { Text("识别画面字幕") }
+                AsrDialogAction.START ->
                     TextButton(onClick = onStart) { Text("开始生成") }
             }
         },
         dismissButton = {
             Row {
                 if (progress?.running == true) TextButton(onClick = onCancel) { Text("取消") }
+                when (AsrDialogActions.secondary(progress)) {
+                    AsrDialogAction.HARD_OCR ->
+                        TextButton(onClick = onUseHardSubtitleOcr) { Text("识别画面字幕") }
+                    AsrDialogAction.RETRY ->
+                        TextButton(onClick = onStart) { Text("重新生成") }
+                    else -> {}
+                }
                 TextButton(onClick = onDismiss) { Text("关闭") }
             }
         },
@@ -148,19 +147,40 @@ fun AsrDialog(
 @Composable
 private fun AsrDialogPreview() = VidLingoTheme {
     AsrDialog(
-        states = listOf(
-            AsrDownloadState(AsrModel.TINY, true, false, 100, "已下载", phase = AsrDownloadPhase.SUCCESS),
-            AsrDownloadState(AsrModel.BASE, false, true, 42, "下载中", phase = AsrDownloadPhase.DOWNLOADING),
-            AsrDownloadState(AsrModel.SMALL, false, false, 0, "下载超时：服务器无响应，请重试", "服务器无响应", AsrDownloadPhase.TIMED_OUT),
-        ),
-        selected = AsrModel.BASE,
-        progress = AsrProgress(38, "语音识别", true),
-        onSelect = {},
-        onDownload = {},
+        progress = null,
         onStart = {},
         onCancel = {},
         onDismiss = {},
         onViewSubtitles = {},
         onUseHardSubtitleOcr = {},
+    )
+}
+
+@Preview(widthDp = 360, showBackground = true)
+@Composable
+private fun AsrDialogNoTranslationPreview() = VidLingoTheme {
+    AsrDialog(
+        progress = null,
+        onStart = {},
+        onCancel = {},
+        onDismiss = {},
+        onViewSubtitles = {},
+        onUseHardSubtitleOcr = {},
+        translationAvailable = false,
+    )
+}
+
+@Preview(widthDp = 360, showBackground = true)
+@Composable
+private fun AsrDialogKeytermsPreview() = VidLingoTheme {
+    AsrDialog(
+        progress = null,
+        onStart = {},
+        onCancel = {},
+        onDismiss = {},
+        onViewSubtitles = {},
+        onUseHardSubtitleOcr = {},
+        translationAvailable = false,
+        keyterms = "Morris, Arthur, Paddy",
     )
 }

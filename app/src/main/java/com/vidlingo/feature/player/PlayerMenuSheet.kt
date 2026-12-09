@@ -56,6 +56,7 @@ fun PlayerMenuSheet(
     hasBbox: Boolean = false,
     hasHardCues: Boolean,
     hardMaskVisible: Boolean = false,
+    hasCueAlignment: Boolean = false,
     containerColor: Color,
     onAction: (PlayerMoreAction, String?) -> Unit,
     onDismiss: () -> Unit,
@@ -116,6 +117,7 @@ fun PlayerMenuSheet(
                     hasBbox = hasBbox,
                     hasHardCues = hasHardCues,
                     hardMaskVisible = hardMaskVisible,
+                    hasCueAlignment = hasCueAlignment,
                 ).forEach { entry ->
                     // 同一分组只在第一项前渲染一次标题，避免「高级设置」重复刷屏。
                     if (entry.group != null && entry.group != lastGroup) {

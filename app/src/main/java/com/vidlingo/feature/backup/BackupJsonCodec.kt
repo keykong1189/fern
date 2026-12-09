@@ -115,6 +115,18 @@ object BackupJsonCodec {
                 .put("themeMode", payload.settings.themeMode),
         )
         root.put("notes", JSONArray().apply { payload.notes.forEach { put(it) } })
+        root.put("cues", JSONArray().apply {
+            payload.cues.forEach { cue ->
+                put(
+                    JSONObject()
+                        .put("mediaItemId", cue.mediaItemId)
+                        .put("startMs", cue.startMs)
+                        .put("endMs", cue.endMs)
+                        .put("en", cue.en)
+                        .put("source", cue.source),
+                )
+            }
+        })
         return root.toString()
     }
 
@@ -203,6 +215,15 @@ object BackupJsonCodec {
             ),
             notes = (0 until (root.optJSONArray("notes")?.length() ?: 0)).mapNotNull { index ->
                 root.getJSONArray("notes").optString(index).takeIf { it.isNotBlank() }
+            },
+            cues = readArray(root, "cues") { item ->
+                CueBackup(
+                    mediaItemId = item.optString("mediaItemId"),
+                    startMs = item.optLong("startMs", 0L),
+                    endMs = item.optLong("endMs", 0L),
+                    en = item.optString("en"),
+                    source = item.optString("source"),
+                )
             },
         )
     }

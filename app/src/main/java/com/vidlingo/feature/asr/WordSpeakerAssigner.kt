@@ -19,8 +19,12 @@ object WordSpeakerAssigner {
         val timelineWeight: Float = 2f,
         /** Cost weight for word-embedding cosine distance. */
         val embeddingWeight: Float = 5f,
-        /** Cost added on every speaker switch. */
-        val switchPenalty: Float = 0.15f,
+        /**
+         * Cost added on every speaker switch.
+         * 0.55 与离线验证脚本一致：0.15 会在 re.mp4 上多切一次说话人、
+         * 多产 3 条碎片 cue（见 diag_word_fragment.py A/B）。
+         */
+        val switchPenalty: Float = 0.55f,
         /** Extra discount when a word straddles a diarization turn boundary. */
         val boundaryCrossDiscount: Float = 0.55f,
     )

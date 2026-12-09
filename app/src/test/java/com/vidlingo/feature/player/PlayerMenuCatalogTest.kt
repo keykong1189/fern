@@ -94,6 +94,25 @@ class PlayerMenuCatalogTest {
     }
 
     @Test
+    fun `高级设置提供清除语音识别字幕入口`() {
+        val entry = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE)
+            .firstOrNull { it.action == PlayerMoreAction.CLEAR_ASR_CUES }
+        assertTrue(entry != null)
+        assertEquals("清除语音识别字幕", entry!!.label)
+        assertEquals(PlayerMenuCatalog.ADVANCED_GROUP, entry.group)
+    }
+
+    @Test
+    fun `恢复全部对齐只在有锚点时出现`() {
+        val without = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE)
+        assertFalse(without.any { it.action == PlayerMoreAction.RESET_CUE_ALIGNMENT })
+
+        val with = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE, hasCueAlignment = true)
+        val entry = with.first { it.action == PlayerMoreAction.RESET_CUE_ALIGNMENT }
+        assertEquals("恢复全部对齐", entry.label)
+    }
+
+    @Test
     fun `标题与档位文案稳定`() {
         assertEquals("播放工具", PlayerMenuCatalog.title(PlayerMenuPage.ROOT))
         assertEquals("高级设置", PlayerMenuCatalog.ADVANCED_GROUP)

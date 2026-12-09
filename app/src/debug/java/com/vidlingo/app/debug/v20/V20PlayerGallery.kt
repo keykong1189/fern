@@ -68,6 +68,7 @@ class V20PlayerGallery : ComponentActivity() {
                 Migrations.MIGRATION_4_5, Migrations.MIGRATION_5_6, Migrations.MIGRATION_6_7,
                 Migrations.MIGRATION_7_8, Migrations.MIGRATION_8_9, Migrations.MIGRATION_9_10,
                 Migrations.MIGRATION_10_11,
+                Migrations.MIGRATION_11_12,
             ).build()
             val lines: List<Pair<String, String>> = if (noCues) emptyList() else listOf(
                 "So why do we tell stories?" to "那么我们为什么要讲故事？",

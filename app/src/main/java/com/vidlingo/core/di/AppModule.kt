@@ -15,13 +15,13 @@ import com.vidlingo.core.database.PlantDao
 import com.vidlingo.core.database.ReviewCardDao
 import com.vidlingo.core.database.WordEntryDao
 import com.vidlingo.core.media.AudioExtractor
+import com.vidlingo.core.media.BatchFrameExtractor
 import com.vidlingo.core.media.FrameExtractor
 import com.vidlingo.core.media.MediaCodecAudioExtractor
+import com.vidlingo.core.media.MediaCodecSequentialFrameExtractor
 import com.vidlingo.core.media.MediaMetadataFrameExtractor
 import com.vidlingo.core.dispatchers.DefaultDispatcherProvider
 import com.vidlingo.core.dispatchers.DispatcherProvider
-import com.vidlingo.feature.asr.AsrEngine
-import com.vidlingo.feature.asr.WhisperAsrEngine
 import com.vidlingo.feature.hardsubtitle.MlKitOcrEngine
 import com.vidlingo.feature.hardsubtitle.OcrEngine
 import com.vidlingo.core.srs.Fsrs
@@ -43,7 +43,7 @@ object AppModule {
             AppDatabase::class.java,
             AppDatabase.DATABASE_NAME,
         )
-            // 迁移链不可跳级：1→2→3→4→5→6→7→8→9→10→11（播放形态），禁止清库。
+            // 迁移链不可跳级：1→2→3→4→5→6→7→8→9→10→11→12（说话人标签），禁止清库。
             .addMigrations(
                 Migrations.MIGRATION_1_2,
                 Migrations.MIGRATION_2_3,
@@ -55,6 +55,7 @@ object AppModule {
                 Migrations.MIGRATION_8_9,
                 Migrations.MIGRATION_9_10,
                 Migrations.MIGRATION_10_11,
+                Migrations.MIGRATION_11_12,
             )
             .build()
 
@@ -101,6 +102,10 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideBatchFrameExtractor(impl: MediaCodecSequentialFrameExtractor): BatchFrameExtractor = impl
+
+    @Provides
+    @Singleton
     fun provideAudioExtractor(impl: MediaCodecAudioExtractor): AudioExtractor = impl
 
     @Provides
@@ -110,10 +115,6 @@ object AppModule {
     @Provides
     @Singleton
     fun provideOcrEngine(impl: MlKitOcrEngine): OcrEngine = impl
-
-    @Provides
-    @Singleton
-    fun provideAsrEngine(impl: WhisperAsrEngine): AsrEngine = impl
 
     @Provides
     @Singleton

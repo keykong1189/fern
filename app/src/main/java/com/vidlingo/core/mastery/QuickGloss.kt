@@ -43,9 +43,9 @@ object QuickGlossPolicy {
         contextZh: String = "",
     ): QuickGloss {
         val normalized = EnglishTokenizer.normalize(word)
-        val dictIpa = LOCAL_DICTIONARY[word.lowercase()]?.ipa
-            ?: LOCAL_DICTIONARY[normalized]?.ipa.orEmpty()
-        val level = levelOf(word) ?: levelOf(normalized)
+        val keys = EnglishTokenizer.candidates(word)
+        val dictIpa = keys.firstNotNullOfOrNull { LOCAL_DICTIONARY[it]?.ipa }.orEmpty()
+        val level = keys.firstNotNullOfOrNull { levelOf(it) }
 
         if (cached != null && cached.meaning.isNotBlank()) {
             return QuickGloss(
@@ -58,7 +58,7 @@ object QuickGlossPolicy {
                 contextZh = contextZh,
             )
         }
-        val entry = LOCAL_DICTIONARY[word.lowercase()] ?: LOCAL_DICTIONARY[normalized]
+        val entry = keys.firstNotNullOfOrNull { LOCAL_DICTIONARY[it] }
         if (entry != null) {
             return QuickGloss(
                 word = word,
@@ -165,6 +165,8 @@ object QuickGlossPolicy {
         put("alone", "/əˈləʊn/", "独自")
         put("now", "/naʊ/", "现在")
         put("because", "/bɪˈkɒz/", "因为")
+        put("two", "/tuː/", "二；两个")
+        put("tub", "/tʌb/", "桶；盆")
         // 代词 / be 动词
         put("i", "/aɪ/", "我")
         put("me", "/miː/", "我（宾格）")
