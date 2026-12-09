@@ -24,6 +24,14 @@ object SrtExporter {
         }
     }
 
+    /** 导出结果文案：明确告诉用户文件去了哪里，失败也给出可行动提示。 */
+    fun resultMessage(savedFileName: String?, cueCount: Int): String =
+        if (savedFileName != null) {
+            "已导出到「下载」目录：$savedFileName（$cueCount 句）"
+        } else {
+            "导出失败：请检查存储权限后重试"
+        }
+
     /** 返回保存后的显示名；失败返回 null。 */
     fun save(context: Context, fileName: String, content: String): String? = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

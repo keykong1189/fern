@@ -144,6 +144,8 @@ import com.vidlingo.core.mastery.MasteryPolicy
 import com.vidlingo.core.model.ListeningMode
 import com.vidlingo.core.storage.SafUtils
 import com.vidlingo.core.subtitle.Cue
+import com.vidlingo.core.subtitle.CueTimeEdit
+import com.vidlingo.core.subtitle.SrtExporter
 import com.vidlingo.core.ui.AdaptiveVideoContainer
 import com.vidlingo.core.ui.BottomNavDestination
 import com.vidlingo.core.ui.CoverTransition.sharedCover
@@ -250,6 +252,8 @@ fun VideoPlayerScreen(
     }
     // v3.1 P1：轻量文字 Toast，用于「当前模式：精听」「已设为 A 点」等即时反馈。
     var actionToast by remember { mutableStateOf<String?>(null) }
+    // v3.8.6：导出结果放在字幕列表内，避免 BottomSheet 遮住 Player 根层 Toast。
+    var exportNotice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(actionToast) {
         if (actionToast != null) {
             delay(1_600)
@@ -322,7 +326,8 @@ fun VideoPlayerScreen(
     fun exportSubtitles() {
         val name = item.id.replace(Regex("[^A-Za-z0-9_-]"), "_") + "-subs.srt"
         viewModel.exportSrt(name) { saved ->
-            showToast(if (saved != null) "已导出到下载目录：$saved" else "导出失败")
+            exportNotice = SrtExporter.resultMessage(saved, viewModel.cues.value.size)
+            showToast(exportNotice!!)
         }
     }
     fun speakerLabel(id: Int?): String = when (id) {
@@ -1410,6 +1415,7 @@ fun VideoPlayerScreen(
                                         onEdit = ::openCueEditor,
                                         onMerge = ::mergeCues,
                                         onExport = ::exportSubtitles,
+                                        exportNotice = exportNotice,
                                         modifier = Modifier.fillMaxWidth(),
                                         autoScroll = cueAutoScroll,
                                     )
@@ -1458,6 +1464,7 @@ fun VideoPlayerScreen(
                             onEdit = ::openCueEditor,
                             onMerge = ::mergeCues,
                             onExport = ::exportSubtitles,
+                            exportNotice = exportNotice,
                             modifier = Modifier.weight(1f),
                             autoScroll = cueAutoScroll,
                             rowHeight = 72.dp,
@@ -1642,6 +1649,7 @@ fun VideoPlayerScreen(
                         onEdit = { cue -> if (!listShowsHard) openCueEditor(cue) },
                         onMerge = if (listShowsHard) { _ -> } else ::mergeCues,
                         onExport = ::exportSubtitles,
+                        exportNotice = exportNotice,
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         autoScroll = true,
                         rowHeight = 72.dp,
@@ -1714,23 +1722,67 @@ fun VideoPlayerScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Start", fontSize = 11.sp, modifier = Modifier.width(44.dp))
-                    TextButton(onClick = { editStartMs = (editStartMs - 100L).coerceAtMost(editEndMs - 1L) }) {
-                        Text("-0.1s", fontSize = 11.sp)
-                    }
-                    TextButton(onClick = { editStartMs = (editStartMs + 100L).coerceAtMost(editEndMs - 1L) }) {
-                        Text("+0.1s", fontSize = 11.sp)
-                    }
-                    Text(formatPlayerTime(editStartMs), fontSize = 11.sp)
+                    TextButton(
+                        onClick = {
+                            editStartMs = CueTimeEdit.nudgeStart(
+                                editStartMs, editEndMs, -CueTimeEdit.NUDGE_MS,
+                            )
+                        },
+                        modifier = Modifier.compactHit(),
+                    ) { Text("-0.1s", fontSize = 11.sp) }
+                    TextButton(
+                        onClick = {
+                            editStartMs = CueTimeEdit.nudgeStart(
+                                editStartMs, editEndMs, CueTimeEdit.NUDGE_MS,
+                            )
+                        },
+                        modifier = Modifier.compactHit(),
+                    ) { Text("+0.1s", fontSize = 11.sp) }
+                    Text(CueTimeEdit.format(editStartMs), fontSize = 11.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("End", fontSize = 11.sp, modifier = Modifier.width(44.dp))
-                    TextButton(onClick = { editEndMs = (editEndMs - 100L).coerceAtLeast(editStartMs + 1L) }) {
-                        Text("-0.1s", fontSize = 11.sp)
-                    }
-                    TextButton(onClick = { editEndMs = editEndMs + 100L }) {
-                        Text("+0.1s", fontSize = 11.sp)
-                    }
-                    Text(formatPlayerTime(editEndMs), fontSize = 11.sp)
+                    TextButton(
+                        onClick = {
+                            editEndMs = CueTimeEdit.nudgeEnd(
+                                editStartMs, editEndMs, -CueTimeEdit.NUDGE_MS,
+                            )
+                        },
+                        modifier = Modifier.compactHit(),
+                    ) { Text("-0.1s", fontSize = 11.sp) }
+                    TextButton(
+                        onClick = {
+                            editEndMs = CueTimeEdit.nudgeEnd(
+                                editStartMs, editEndMs, CueTimeEdit.NUDGE_MS,
+                            )
+                        },
+                        modifier = Modifier.compactHit(),
+                    ) { Text("+0.1s", fontSize = 11.sp) }
+                    Text(CueTimeEdit.format(editEndMs), fontSize = 11.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("整句平移", fontSize = 11.sp, modifier = Modifier.width(60.dp))
+                    TextButton(
+                        onClick = {
+                            val shifted = CueTimeEdit.shift(
+                                editStartMs, editEndMs, -CueTimeEdit.SHIFT_MS,
+                            )
+                            editStartMs = shifted.first
+                            editEndMs = shifted.second
+                        },
+                        modifier = Modifier.compactHit(),
+                    ) { Text("-1s", fontSize = 11.sp) }
+                    TextButton(
+                        onClick = {
+                            val shifted = CueTimeEdit.shift(
+                                editStartMs, editEndMs, CueTimeEdit.SHIFT_MS,
+                            )
+                            editStartMs = shifted.first
+                            editEndMs = shifted.second
+                        },
+                        modifier = Modifier.compactHit(),
+                    ) { Text("+1s", fontSize = 11.sp) }
+                    Text("保持时长", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

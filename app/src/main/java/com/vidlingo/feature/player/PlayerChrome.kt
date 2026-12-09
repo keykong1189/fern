@@ -564,6 +564,8 @@ fun CueContextList(
     /** v3.8.5：多选相邻句合并；入参保持列表顺序。 */
     onMerge: (List<Cue>) -> Unit = {},
     onExport: () -> Unit = {},
+    /** v3.8.6：导出结果显示在列表内，避免被 BottomSheet 遮住的 Toast 看不见。 */
+    exportNotice: String? = null,
     modifier: Modifier = Modifier,
     autoScroll: Boolean = true,
     /** 仅用于自动居中的估算高度；实际行高由内容自适应。 */
@@ -617,6 +619,14 @@ fun CueContextList(
                 }
             }
             TextButton(onClick = onExport) { Text("导出", fontSize = 11.sp) }
+        }
+        if (!exportNotice.isNullOrBlank()) {
+            Text(
+                exportNotice,
+                color = accentColor,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
         }
         LazyColumn(
             state = state,
@@ -740,6 +750,19 @@ fun CueSearchSheetContent(
                 }
             }
         }
+    }
+}
+
+@Preview(widthDp = 390, showBackground = true)
+@Composable
+private fun CueContextListExportNoticePreview() {
+    VidLingoTheme {
+        CueContextList(
+            cues = listOf(Cue(0L, 2_000L, "", "I bought your favorite snacks", "")),
+            currentIndex = 0,
+            onSeek = {},
+            exportNotice = "已导出到「下载」目录：demo-subs.srt（28 句）",
+        )
     }
 }
 
