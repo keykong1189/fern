@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Log
 import androidx.core.net.toUri
 import com.vidlingo.core.database.AppDatabase
 import com.vidlingo.core.database.ContentKind
@@ -128,9 +129,17 @@ class MediaRepository @Inject constructor(
     suspend fun findInvalidMedia(): List<MediaItem> = withContext(dispatchers.io) {
         dao.all().filter { item ->
             when (item.sourceType) {
-                MediaSourceType.LOCAL -> runCatching {
-                    context.contentResolver.openAssetFileDescriptor(item.uri.toUri(), "r")?.use { false } ?: true
-                }.getOrDefault(true)
+                MediaSourceType.LOCAL -> MediaUriAccess.isInvalid(
+                    uri = item.uri,
+                    open = { raw -> context.contentResolver.openAssetFileDescriptor(raw.toUri(), "r") },
+                    onError = { raw, error ->
+                        Log.w(
+                            TAG,
+                            "SAF read grant lost: mediaId=${item.id}, uri=$raw, " +
+                                "${error.javaClass.simpleName}: ${error.message}",
+                        )
+                    },
+                )
                 MediaSourceType.NETWORK -> runCatching {
                     val url = item.videoUrl ?: return@runCatching true
                     val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
@@ -168,4 +177,8 @@ class MediaRepository @Inject constructor(
     }
 
     suspend fun getById(id: String): MediaItem? = withContext(dispatchers.io) { dao.getById(id) }
+
+    private companion object {
+        const val TAG = "MediaRepository"
+    }
 }

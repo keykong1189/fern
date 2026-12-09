@@ -77,6 +77,11 @@ android {
     }
 
     buildTypes {
+        // v3.8.6：本机有正式签名材料时，Debug 也用同一把密钥，避免 Debug/Release 来回切导致 SAF 授权反复失效。
+        // 未配置签名材料时保持默认 debug 签名，不影响无签名环境开发。
+        getByName("debug") {
+            if (releaseSigningReady) signingConfig = signingConfigs.getByName("release")
+        }
         getByName("release") {
             if (releaseSigningReady) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true

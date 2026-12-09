@@ -1,5 +1,6 @@
 package com.vidlingo.app.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -47,6 +48,7 @@ import com.vidlingo.core.ui.ResponsiveScaffold
 import com.vidlingo.core.ui.VidLingoTheme
 import com.vidlingo.core.ui.rememberWindowSize
 import com.vidlingo.feature.asr.AsrViewModel
+import com.vidlingo.feature.media.InvalidMediaDialog
 import com.vidlingo.feature.media.MediaLibraryScreen
 import com.vidlingo.feature.media.MediaLibraryViewModel
 import com.vidlingo.feature.player.PlayerViewModel
@@ -98,6 +100,8 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
     val gardenCollection by mediaViewModel.collection.collectAsState()
     val gardenMessage by mediaViewModel.gardenMessage.collectAsState()
     val invalidMedia by mediaViewModel.invalidMedia.collectAsState()
+    // v3.8.6：启动即查 SAF 授权，避免只有进媒体库 Tab 才发现视频不可读。
+    LaunchedEffect(Unit) { mediaViewModel.checkInvalidMedia() }
     val hapticsEnabled by settingsViewModel.hapticsEnabled.collectAsState()
     // 全局 Indication 在主题外层创建，无法直接读内层 Provider；用同步值让开关立即生效。
     SideEffect { HapticPulse.enabled = hapticsEnabled }
@@ -144,6 +148,8 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                     LocalCoverVisibilityScope provides visibilityScope,
                 ) {
     if (targetId != null && active != null) {
+        // v3.8.6：进入播放页再查一次，运行期间授权被撤销也能立刻提示。
+        LaunchedEffect(activeItemId) { mediaViewModel.checkInvalidMedia() }
         VideoPlayerScreen(
             item = active,
             viewModel = playerViewModel,
@@ -164,6 +170,7 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                 pendingReviewJump = true
                 activeItemId = null
             },
+            onBeforeAsrStart = { mediaViewModel.checkInvalidMedia() },
             modifier = modifier,
         )
     } else {
@@ -244,16 +251,6 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                         mediaViewModel.deleteMedia(media.id)
                     },
                     onImportNetwork = { url, name -> mediaViewModel.importNetwork(url, name) },
-                    invalidMedia = invalidMedia,
-                    onDismissInvalidMedia = mediaViewModel::dismissInvalidMedia,
-                    onRebindMedia = { media, uri ->
-                        runCatching {
-                            context.contentResolver.takePersistableUriPermission(
-                                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            )
-                        }
-                        mediaViewModel.rebindMedia(media.id, uri)
-                    },
                     onImportClick = { importLauncher.launch(arrayOf("video/*")) },
                     onOpen = { activeItemId = it.id; pendingSeekMs = null },
                     modifier = Modifier.padding(padding),
@@ -369,6 +366,19 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
             }
         }
     }
+    // v3.8.6：全局提示，任意页面都能重新授权；稍后只关本次，进播放页/媒体库会再查。
+    InvalidMediaDialog(
+        invalidMedia = invalidMedia,
+        onDismiss = mediaViewModel::dismissInvalidMedia,
+        onRebind = { media, uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            mediaViewModel.rebindMedia(media.id, uri)
+        },
+    )
 }
 
 @Preview(showBackground = true)

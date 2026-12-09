@@ -148,9 +148,6 @@ fun MediaLibraryScreen(
     onMoveToFolder: (MediaItem, String?) -> Unit = { _, _ -> },
     onDeleteMedia: (MediaItem) -> Unit = {},
     onImportNetwork: (String, String) -> Unit = { _, _ -> },
-    invalidMedia: List<MediaItem> = emptyList(),
-    onDismissInvalidMedia: () -> Unit = {},
-    onRebindMedia: (MediaItem, Uri) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var showGoalSheet by remember { mutableStateOf(false) }
@@ -347,25 +344,6 @@ fun MediaLibraryScreen(
             folders = folders,
             onDismiss = { moveTarget = null },
             onPick = { folderId -> onMoveToFolder(target, folderId); moveTarget = null },
-        )
-    }
-    if (invalidMedia.isNotEmpty()) {
-        val rebindLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) onRebindMedia(invalidMedia.first(), uri)
-        }
-        AlertDialog(
-            onDismissRequest = onDismissInvalidMedia,
-            title = { Text("视频文件需要重新绑定") },
-            text = {
-                Text(
-                    "检测到 ${invalidMedia.size} 个视频无法访问（换机或授权失效）。" +
-                        "重新选择「${invalidMedia.first().displayName}」，学习进度会保留。"
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { rebindLauncher.launch(arrayOf("video/*")) }) { Text("重新绑定") }
-            },
-            dismissButton = { TextButton(onClick = onDismissInvalidMedia) { Text("稍后") } },
         )
     }
 }
@@ -616,12 +594,38 @@ private fun ImportSheet(
     onNetwork: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = V14.surface()) {
-        Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp).navigationBarsPadding()) {
-            Text("导入视频", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = V14.text())
-            Spacer(Modifier.height(16.dp))
-            SheetAction(Icons.Rounded.Movie, "导入本地视频", onLocal)
-            SheetAction(Icons.Rounded.Link, "导入网络链接", onNetwork)
-            Spacer(Modifier.height(28.dp))
+        ImportSheetContent(onLocal = onLocal, onNetwork = onNetwork)
+    }
+}
+
+@Composable
+private fun ImportSheetContent(
+    onLocal: () -> Unit,
+    onNetwork: () -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp).navigationBarsPadding()) {
+        Text("导入视频", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = V14.text())
+        Spacer(Modifier.height(16.dp))
+        SheetAction(Icons.Rounded.Movie, "导入本地视频", onLocal)
+        SheetAction(Icons.Rounded.Link, "导入网络链接", onNetwork)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "本地视频通过系统文件选择器授权，不申请存储权限；授权与安装包签名绑定。" +
+                "切换 Debug/Release 或卸载重装后若提示重新绑定，请重新选择同一文件。",
+            fontSize = 11.sp,
+            color = V14.sub(),
+            lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ImportSheetContentPreview() {
+    VidLingoTheme {
+        Box(Modifier.background(V14.surface())) {
+            ImportSheetContent(onLocal = {}, onNetwork = {})
         }
     }
 }

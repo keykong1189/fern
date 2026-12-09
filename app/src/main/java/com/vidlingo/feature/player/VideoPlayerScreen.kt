@@ -215,6 +215,8 @@ fun VideoPlayerScreen(
      * [word] 非空表示需要优先展示该词的复习卡。
      */
     onGoToReview: (word: String?) -> Unit = {},
+    /** v3.8.6：启动 ASR 前再查一次 SAF 授权，失效时由宿主弹全局提示。 */
+    onBeforeAsrStart: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -278,6 +280,7 @@ fun VideoPlayerScreen(
         ActivityResultContracts.RequestPermission(),
     ) { startAsr() }
     val requestAsrStart: () -> Unit = {
+        onBeforeAsrStart()
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
