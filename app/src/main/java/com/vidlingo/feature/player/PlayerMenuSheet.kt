@@ -57,6 +57,7 @@ fun PlayerMenuSheet(
     hasHardCues: Boolean,
     hardMaskVisible: Boolean = false,
     hasCueAlignment: Boolean = false,
+    contentKind: com.vidlingo.core.database.ContentKind = com.vidlingo.core.database.ContentKind.LONG_FORM,
     containerColor: Color,
     onAction: (PlayerMoreAction, String?) -> Unit,
     onDismiss: () -> Unit,
@@ -118,6 +119,7 @@ fun PlayerMenuSheet(
                     hasHardCues = hasHardCues,
                     hardMaskVisible = hardMaskVisible,
                     hasCueAlignment = hasCueAlignment,
+                    contentKind = contentKind,
                 ).forEach { entry ->
                     // 同一分组只在第一项前渲染一次标题，避免「高级设置」重复刷屏。
                     if (entry.group != null && entry.group != lastGroup) {

@@ -1,5 +1,6 @@
 package com.vidlingo.feature.player
 
+import com.vidlingo.core.database.ContentKind
 import com.vidlingo.feature.subtitle.MaskMode
 
 /**
@@ -41,6 +42,12 @@ object PlayerMenuCatalog {
 
     const val ADVANCED_GROUP = "高级设置"
 
+    /** 「切换播放形态」项右侧显示当前形态，并提示点按会切到另一种。 */
+    fun playerModeLabel(kind: ContentKind): String = when (kind) {
+        ContentKind.LONG_FORM -> "当前：电视剧模式 · 点击切短剧"
+        ContentKind.SHORT_DRAMA -> "当前：短剧模式 · 点击切电视剧"
+    }
+
     fun title(page: PlayerMenuPage): String = when (page) {
         PlayerMenuPage.ROOT -> "播放工具"
         PlayerMenuPage.SPEED -> "倍速"
@@ -60,6 +67,7 @@ object PlayerMenuCatalog {
         hasHardCues: Boolean = false,
         hardMaskVisible: Boolean = false,
         hasCueAlignment: Boolean = false,
+        contentKind: ContentKind = ContentKind.LONG_FORM,
     ): List<PlayerMenuEntry> = when (page) {
         PlayerMenuPage.ROOT -> listOf(
             PlayerMenuEntry("倍速", page = PlayerMenuPage.SPEED, hint = speedLabel(currentSpeed)),
@@ -110,7 +118,7 @@ object PlayerMenuCatalog {
                 add(PlayerMenuEntry("恢复全部对齐", action = PlayerMoreAction.RESET_CUE_ALIGNMENT))
             }
             add(PlayerMenuEntry("字幕模式：精听 / 盲听 / 验证", action = PlayerMoreAction.SUBTITLE_MODE))
-            add(PlayerMenuEntry("切换播放形态", action = PlayerMoreAction.SWITCH_KIND))
+            add(PlayerMenuEntry("切换播放形态", action = PlayerMoreAction.SWITCH_KIND, hint = playerModeLabel(contentKind)))
             // 「高级设置」分组：低频辅助功能集中于此。
             add(
                 PlayerMenuEntry(
@@ -120,8 +128,7 @@ object PlayerMenuCatalog {
                     group = ADVANCED_GROUP,
                 ),
             )
-            add(PlayerMenuEntry("自动分段", action = PlayerMoreAction.SCRIPT, group = ADVANCED_GROUP))
-            add(PlayerMenuEntry("编辑字幕", action = PlayerMoreAction.SCRIPT, group = ADVANCED_GROUP))
+            // v3.9：高级设置里不再重复放「自动分段 / 编辑字幕」——编辑能力已在「字幕脚本」内。
             add(PlayerMenuEntry("导入外挂字幕", action = PlayerMoreAction.IMPORT_SUBTITLE, group = ADVANCED_GROUP))
             add(PlayerMenuEntry("生成字幕（本机 ASR）", action = PlayerMoreAction.GENERATE_SUBTITLE, group = ADVANCED_GROUP))
             add(PlayerMenuEntry("清除语音识别字幕", action = PlayerMoreAction.CLEAR_ASR_CUES, group = ADVANCED_GROUP))

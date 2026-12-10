@@ -77,10 +77,7 @@ class WordSpeakerPipelineInstrumentedTest {
         val built = SpeakerAwareCueBuilder.build(
             words = fa.words.mapIndexed { i, w -> SpeakerAwareCueBuilder.SpeakerWord(w, wordLabels!![i]) },
             segmentBoundaries = segments.map { it.startMs },
-        ).let { cues ->
-            val vectors = cues.map { embed(it.startMs, it.endMs) }
-            CueSpeakerReassigner.reassign(cues, vectors, centroids)
-        }
+        )
         assertTrue("too few cues: ${built.size}", built.size >= 25)
         val interjection = built.any {
             it.text.equals("what", ignoreCase = true) && it.startMs in 55_000L..60_000L

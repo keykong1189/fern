@@ -1,5 +1,6 @@
 package com.vidlingo.feature.player
 
+import com.vidlingo.core.database.ContentKind
 import com.vidlingo.feature.subtitle.MaskMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,15 +37,17 @@ class PlayerMenuCatalogTest {
     }
 
     @Test
-    fun `自动滚动和自动分段收进高级设置分组`() {
+    fun `自动滚动留在高级设置且脚本入口唯一`() {
         val subtitle = PlayerMenuCatalog.entries(PlayerMenuPage.SUBTITLE)
         val advanced = subtitle.filter { it.group == PlayerMenuCatalog.ADVANCED_GROUP }
-        assertTrue(advanced.map { it.label }.containsAll(listOf("自动滚动", "自动分段", "编辑字幕")))
+        val labels = advanced.map { it.label }
+        assertTrue(labels.contains("自动滚动"))
+        assertFalse(labels.any { it == "自动分段" || it == "编辑字幕" })
+        assertEquals(1, subtitle.count { it.action == PlayerMoreAction.SCRIPT })
         assertTrue(
             advanced.mapNotNull { it.action }.containsAll(
                 listOf(
                     PlayerMoreAction.TOGGLE_AUTO_SCROLL,
-                    PlayerMoreAction.SCRIPT,
                     PlayerMoreAction.IMPORT_SUBTITLE,
                     PlayerMoreAction.GENERATE_SUBTITLE,
                     PlayerMoreAction.HARD_CUE,
@@ -132,5 +135,18 @@ class PlayerMenuCatalogTest {
         ).first { it.action == PlayerMoreAction.TOGGLE_HARD_MASK }
         assertEquals("隐藏硬字幕遮挡框", shown.label)
         assertEquals(true, shown.checked)
+    }
+
+    @Test
+    fun `切换播放形态显示当前形态提示`() {
+        val tv = PlayerMenuCatalog.entries(
+            PlayerMenuPage.SUBTITLE, contentKind = ContentKind.LONG_FORM,
+        ).first { it.action == PlayerMoreAction.SWITCH_KIND }
+        assertTrue(tv.hint!!.contains("电视剧"))
+
+        val drama = PlayerMenuCatalog.entries(
+            PlayerMenuPage.SUBTITLE, contentKind = ContentKind.SHORT_DRAMA,
+        ).first { it.action == PlayerMoreAction.SWITCH_KIND }
+        assertTrue(drama.hint!!.contains("短剧"))
     }
 }

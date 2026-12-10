@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.vidlingo.core.ui.soft.SoftMotion
 
 /**
  * 全局物理按压反馈：按下缩放 0.96，松开 spring 回弹。
@@ -25,8 +26,8 @@ fun Modifier.pressScale(): Modifier {
     val hapticsEnabled = LocalHapticsEnabled.current
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 600f),
+        targetValue = if (pressed) SoftMotion.PressScale else 1f,
+        animationSpec = SoftMotion.pressSpring(),
         label = "press_scale",
     )
     return this

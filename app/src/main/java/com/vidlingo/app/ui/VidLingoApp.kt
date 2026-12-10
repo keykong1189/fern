@@ -1,8 +1,13 @@
 package com.vidlingo.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -13,8 +18,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -37,15 +44,23 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.vidlingo.app.BuildConfig
 import com.vidlingo.app.R
+import com.vidlingo.core.storage.FirstRunPermissionPolicy
 import com.vidlingo.core.storage.SafUtils
 import com.vidlingo.core.ui.BottomNavDestination
 import com.vidlingo.core.ui.HapticPulse
 import com.vidlingo.core.ui.LocalCoverVisibilityScope
 import com.vidlingo.core.ui.LocalHapticsEnabled
+import com.vidlingo.core.ui.LocalIsDarkTheme
 import com.vidlingo.core.ui.LocalSharedTransitionScope
 import com.vidlingo.core.ui.ResponsiveScaffold
 import com.vidlingo.core.ui.VidLingoTheme
+import com.vidlingo.core.ui.soft.LocalSoftPalette
+import com.vidlingo.core.ui.soft.SoftShapes
+import com.vidlingo.core.ui.soft.SoftTheme
+import com.vidlingo.core.ui.soft.SoftTypography
+import com.vidlingo.core.ui.soft.softColorScheme
 import com.vidlingo.core.ui.rememberWindowSize
 import com.vidlingo.feature.asr.AsrViewModel
 import com.vidlingo.feature.media.InvalidMediaDialog
@@ -59,6 +74,8 @@ import com.vidlingo.feature.settings.SettingsScreen
 import com.vidlingo.feature.settings.SettingsViewModel
 import com.vidlingo.feature.subtitle.SubtitleFontSize
 import com.vidlingo.feature.vocabulary.VocabularyScreen
+import com.vidlingo.feature.vocabulary.BlindSpotScreen
+import com.vidlingo.feature.vocabulary.SoftVocabularyScreen
 import com.vidlingo.feature.vocabulary.VocabularyViewModel
 import com.vidlingo.feature.vocabulary.WordDetailSheet
 
@@ -89,6 +106,8 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
     val playerViewModel: PlayerViewModel = viewModel()
     val playerDeps = com.vidlingo.app.di.PlayerDeps.from(context.applicationContext)
     val themeMode by settingsViewModel.themeMode.collectAsState()
+    val lastPermissionCheckVersion by settingsViewModel.lastPermissionCheckVersion.collectAsState()
+    var showPermissionDenied by remember { mutableStateOf(false) }
     val items by mediaViewModel.items.collectAsState()
     val asrMediaIds by mediaViewModel.asrMediaIds.collectAsState()
     val folders by mediaViewModel.folders.collectAsState()
@@ -102,6 +121,26 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
     val invalidMedia by mediaViewModel.invalidMedia.collectAsState()
     // v3.8.6：启动即查 SAF 授权，避免只有进媒体库 Tab 才发现视频不可读。
     LaunchedEffect(Unit) { mediaViewModel.checkInvalidMedia() }
+    // v3.9：新装/更新后首次启动自检运行时权限；只请求一次，之后按版本记录。
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        settingsViewModel.markPermissionChecked(BuildConfig.VERSION_CODE)
+        showPermissionDenied = results.values.any { !it }
+    }
+    LaunchedEffect(lastPermissionCheckVersion) {
+        if (!FirstRunPermissionPolicy.shouldCheck(lastPermissionCheckVersion, BuildConfig.VERSION_CODE)) return@LaunchedEffect
+        val required = FirstRunPermissionPolicy.requiredPermissions(Build.VERSION.SDK_INT)
+        val granted = required.associateWith { permission ->
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        }
+        val missing = FirstRunPermissionPolicy.missingPermissions(granted, Build.VERSION.SDK_INT)
+        if (missing.isEmpty()) {
+            settingsViewModel.markPermissionChecked(BuildConfig.VERSION_CODE)
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
     val hapticsEnabled by settingsViewModel.hapticsEnabled.collectAsState()
     // 全局 Indication 在主题外层创建，无法直接读内层 Provider；用同步值让开关立即生效。
     SideEffect { HapticPulse.enabled = hapticsEnabled }
@@ -274,7 +313,7 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                     activeItemId = mediaId
                     pendingSeekMs = startMs
                 }
-                VocabularyScreen(
+                SoftVocabularyScreen(
                     words = words,
                     summary = summary,
                     sort = sort,
@@ -288,6 +327,16 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                     onTypeClick = vocabularyViewModel::selectType,
                     onRefresh = vocabularyViewModel::refresh,
                     modifier = Modifier.padding(padding),
+                    blindContent = {
+                        BlindSpotScreen(
+                            headline = headline,
+                            types = blindTypes,
+                            selectedType = selectedType,
+                            records = blindRecords,
+                            onTypeClick = vocabularyViewModel::selectType,
+                            onReplay = jump,
+                        )
+                    },
                 )
                 detail?.let { current ->
                     WordDetailSheet(
@@ -313,6 +362,13 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                 val webDavConfig by settingsViewModel.webDavConfig.collectAsState()
                 val syncState by settingsViewModel.syncState.collectAsState()
                 val p2pUrl by settingsViewModel.p2pUrl.collectAsState()
+                SoftTheme(isDark = LocalIsDarkTheme.current) {
+                val softPalette = LocalSoftPalette.current
+                MaterialTheme(
+                    colorScheme = softColorScheme(softPalette, LocalIsDarkTheme.current),
+                    shapes = SoftShapes,
+                    typography = SoftTypography,
+                ) {
                 SettingsScreen(
                     themeMode = themeMode,
                     onThemeModeChange = settingsViewModel::setThemeMode,
@@ -358,13 +414,49 @@ fun VidLingoApp(modifier: Modifier = Modifier) {
                     onAuthorizeMediaTree = { mediaTreeLauncher.launch(null) },
                     modifier = Modifier.padding(padding),
                 )
-            }
-        }
-    }
-    }
+                }
                 }
             }
         }
+    }
+}
+                }
+            }
+        }
+    }
+    if (showPermissionDenied) {
+        val palette = LocalSoftPalette.current
+        AlertDialog(
+            onDismissRequest = { showPermissionDenied = false },
+            containerColor = palette.card,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("需要手机授权") },
+            text = {
+                Text(
+                    "视频/音频读取与通知权限未全部开启。没有读取权限时无法导入本地视频；" +
+                        "关闭通知后，字幕生成进度不会显示在通知栏。可在系统设置中开启。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPermissionDenied = false
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                ) { Text("去设置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionDenied = false }) { Text("稍后") }
+            },
+        )
     }
     // v3.8.6：全局提示，任意页面都能重新授权；稍后只关本次，进播放页/媒体库会再查。
     InvalidMediaDialog(

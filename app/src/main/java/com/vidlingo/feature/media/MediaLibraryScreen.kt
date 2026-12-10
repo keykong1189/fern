@@ -97,10 +97,12 @@ import com.vidlingo.core.media.NetworkUrlPolicy
 import com.vidlingo.core.storage.XpManager
 import com.vidlingo.core.storage.XpState
 import com.vidlingo.core.ui.CoverTransition.sharedCover
+import com.vidlingo.core.ui.LocalIsDarkTheme
 import com.vidlingo.core.ui.MorningMistBackground
 import com.vidlingo.core.ui.theme.VidLingoColors
 import com.vidlingo.core.ui.pressScale
 import com.vidlingo.core.ui.compactHit
+import com.vidlingo.core.ui.soft.SoftTheme
 import com.vidlingo.feature.garden.GreenhouseDialog
 import com.vidlingo.feature.garden.PlantCanvas
 import com.vidlingo.feature.garden.PlantDialog
@@ -171,90 +173,39 @@ fun MediaLibraryScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        MorningMistBackground(Modifier.matchParentSize())
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("绿洲", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = V14.text(), modifier = Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .compactHit()
-                        .clickable { showImportSheet = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier
-                            .size(42.dp)
-                            .shadow(8.dp, CircleShape, ambientColor = VidLingoColors.ShadowWarm, spotColor = VidLingoColors.ShadowCool)
-                            .clip(CircleShape)
-                            .background(V14.primary())
-                            .pressScale(),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Add, contentDescription = "导入视频", tint = Color.White, modifier = Modifier.size(20.dp)) }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            PlantGrowthCard(
-                plant = plant,
-                xpState = xpState,
-                onPlantClick = { showPlantDialog = true },
-                onGoalClick = { showGoalSheet = true },
+        SoftTheme(isDark = LocalIsDarkTheme.current) {
+            SoftHomeScreen(
+                state = SoftHomeUiState(
+                    greeting = SoftGreetingPolicy.forHour(
+                        java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+                    ),
+                    day = null,
+                    learnedWords = null,
+                    goalDone = xpState.todayXp,
+                    goalTotal = XpManager.DAILY_GOAL_XP,
+                    goalLabel = if (xpState.todayXp >= XpManager.DAILY_GOAL_XP) {
+                        "今日目标已完成"
+                    } else {
+                        "还差 ${XpManager.DAILY_GOAL_XP - xpState.todayXp} XP 达标"
+                    },
+                    streak = xpState.streakDays,
+                    drops = plant?.waterDrops ?: 0,
+                    folders = folders.map { SoftFolderItem(it.id, it.name) },
+                    selectedFolderId = selectedFolderId,
+                    recent = recentItem?.let { softVideoFrom(it, asrMediaIds) },
+                    videos = visibleItems.map { softVideoFrom(it, asrMediaIds) },
+                ),
+                modifier = Modifier.fillMaxSize(),
+                onOpen = { id -> items.firstOrNull { it.id == id }?.let(onOpen) },
+                onImport = { showImportSheet = true },
+                onImportDirect = onImportClick,
+                onGoal = { showGoalSheet = true },
+                onPlant = { showPlantDialog = true },
+                onSelectFolder = onSelectFolder,
+                onCreateFolder = { showCreateSheet = true },
+                onDeleteFolder = { id -> folders.firstOrNull { it.id == id }?.let { folderToDelete = it } },
+                onLongVideo = { id -> items.firstOrNull { it.id == id }?.let { longPressed = it } },
             )
-
-            // v3.5.2：顶部「绿洲」标题 + 今日目标卡片固定；下方内容单独滚动。
-            Spacer(Modifier.height(12.dp))
-            Column(
-                Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-            if (recentItem != null) {
-                ContinueWatchingCard(recentItem, onClick = { onOpen(recentItem) })
-            } else {
-                WelcomeCard(onImportClick)
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Text("全部视频", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = V14.text())
-            Spacer(Modifier.height(10.dp))
-            CategoryRow(
-                folders = folders,
-                selectedId = selectedFolderId,
-                onSelect = onSelectFolder,
-                onCreate = { showCreateSheet = true },
-                onDeleteFolder = { folderToDelete = it },
-            )
-            Spacer(Modifier.height(12.dp))
-
-            // 视频网格：两列等宽；奇数行末位补位，避免单个视频被 weight(1f) 撑满整行。
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn(tween(220)),
-            ) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    visibleItems.chunked(2).forEach { row ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            row.forEach { video ->
-                                Box(Modifier.weight(1f)) {
-                                    VideoGridCard(
-                                        video = video,
-                                        subtitleLabel = subtitleLabel(video, asrMediaIds),
-                                        onClick = { onOpen(video) },
-                                        onLongClick = { longPressed = video },
-                                    )
-                                }
-                            }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-            } // 滚动 Column
         }
     }
 
@@ -935,6 +886,31 @@ private fun durationLabel(durationMs: Long): String {
 
 private fun progressPercent(item: MediaItem): Int =
     if (item.durationMs > 0) (item.lastPositionMs * 100f / item.durationMs).toInt().coerceIn(0, 100) else 0
+
+/** v3.9：把 DB 媒体项映射为 SoftHomeScreen 展示项，缩略图沿用现有 Thumbnail（含 SAF 与共享转场）。 */
+private fun softVideoFrom(item: MediaItem, asrIds: Set<String>): SoftVideoItem {
+    val subtitle = when {
+        item.subtitleTrackId != null -> "双语字幕"
+        item.id in asrIds -> "ASR生成"
+        else -> "无字幕"
+    }
+    return SoftVideoItem(
+        id = item.id,
+        title = item.displayName,
+        detail = listOf(durationLabel(item.durationMs), subtitle, "已学 ${progressPercent(item)}%").joinToString(" · "),
+        progress = progressPercent(item) / 100f,
+        landscape = item.width == 0 || item.width >= item.height,
+        thumbnail = { modifier ->
+            Box(
+                modifier
+                    .sharedCover(item.id)
+                    .clip(RoundedCornerShape(SoftHomePolicy.cardRadiusDp().dp)),
+            ) {
+                Thumbnail(item, Modifier.fillMaxSize())
+            }
+        },
+    )
+}
 
 @Preview(widthDp = 390, heightDp = 844, showBackground = true)
 @Composable

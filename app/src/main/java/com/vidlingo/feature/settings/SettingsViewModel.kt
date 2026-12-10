@@ -74,6 +74,12 @@ class SettingsViewModel @Inject constructor(
         initialValue = 0.9f,
     )
 
+    val lastPermissionCheckVersion = repository.lastPermissionCheckVersion.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = 0,
+    )
+
     val hapticsEnabled = repository.hapticsEnabled.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -140,6 +146,11 @@ class SettingsViewModel @Inject constructor(
 
     fun setHapticsEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setHapticsEnabled(enabled) }
+    }
+
+    /** 权限自检完成后记录当前版本，更新后才会再次请求。 */
+    fun markPermissionChecked(versionCode: Int) {
+        viewModelScope.launch { repository.markPermissionChecked(versionCode) }
     }
 
     fun setSubtitleFontSize(size: SubtitleFontSize) {

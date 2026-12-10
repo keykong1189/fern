@@ -78,6 +78,7 @@ import java.util.Locale
 import com.vidlingo.core.ui.ChipLayoutPolicy
 import com.vidlingo.core.ui.VidLingoTheme
 import com.vidlingo.core.ui.compactHit
+import com.vidlingo.core.ui.LocalIsDarkTheme
 import com.vidlingo.core.ui.pressScale
 import com.vidlingo.core.ui.theme.VidLingoColors
 import com.vidlingo.core.ui.theme.VidLingoShapes
@@ -151,7 +152,7 @@ fun SettingsScreen(
             crashExportHint = "已导出 $count 份崩溃日志"
         }
     }
-    val dark = MaterialTheme.colorScheme.background == VidLingoColors.BackgroundDark
+    val dark = LocalIsDarkTheme.current
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier
@@ -578,7 +579,7 @@ private fun SoftTextField(
     onFocusChanged: (Boolean) -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
-    val dark = MaterialTheme.colorScheme.background == VidLingoColors.BackgroundDark
+    val dark = LocalIsDarkTheme.current
     val fieldBg = if (dark) Color(0xFF293029) else Color(0xFFF2F4F7)
     OutlinedTextField(
         value = value,

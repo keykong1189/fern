@@ -42,7 +42,8 @@ if (!releaseSigningReady) {
 
 android {
     namespace = "com.vidlingo.app"
-    compileSdk = 34
+    // compileSdk 36 仅为读取 android:pageSizeCompat 属性；运行时行为仍锁定 targetSdk 34。
+    compileSdk = 36
 
     // 仅在本机配置了签名材料时才创建 release signingConfig。
     signingConfigs {
@@ -60,8 +61,8 @@ android {
         applicationId = "com.vidlingo.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 46
-        versionName = "3.8.6"
+        versionCode = 47
+        versionName = "3.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

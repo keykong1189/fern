@@ -105,7 +105,7 @@ fun ReviewScreen(
     val xpState by viewModel.xpState.collectAsState()
     var showAnswer by remember(card?.id) { mutableStateOf(false) }
 
-    ReviewContent(
+    SoftReviewContent(
         dueCount = count,
         card = card,
         mediaUri = uri,
@@ -118,6 +118,16 @@ fun ReviewScreen(
             showAnswer = false
         },
         modifier = modifier,
+        clipContent = { clipModifier ->
+            val audioOnly = card?.let {
+                ReviewClipPolicy.useAudioFallback(it.mediaItemId, uri, it.clipStartMs, it.clipEndMs)
+            } ?: true
+            if (audioOnly) {
+                AudioClipBox(card = card, modifier = clipModifier)
+            } else {
+                ClipPlayer(card = card, uri = uri, previewMode = false, modifier = clipModifier)
+            }
+        },
     )
 }
 

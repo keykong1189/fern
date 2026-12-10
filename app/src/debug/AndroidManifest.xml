@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 仅 debug：P1.4 真机全片测试用 MediaStore URI 直接读视频，release 不需要 -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- 仅 debug：MP3/音频 MediaStore URI 验收 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!-- 仅 debug 构建允许连本机 mock LLM 服务，release 不受影响 -->
     <application android:usesCleartextTraffic="true">
         <activity

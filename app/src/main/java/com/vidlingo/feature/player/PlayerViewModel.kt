@@ -864,6 +864,15 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /** v3.9：字幕来源弹窗按媒体独立记忆，每个视频只在首次无字幕时自动打开。 */
+    suspend fun subtitleGuideShown(mediaId: String): Boolean = withContext(dispatchers.io) {
+        settings.subtitleGuideShown(mediaId).first()
+    }
+
+    fun markSubtitleGuideShown(mediaId: String) {
+        viewModelScope.launch(dispatchers.io) { settings.markSubtitleGuideShown(mediaId) }
+    }
+
     override fun onCleared() {
         playerController.release()
         super.onCleared()

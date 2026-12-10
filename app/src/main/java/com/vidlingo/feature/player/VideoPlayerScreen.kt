@@ -157,6 +157,14 @@ import com.vidlingo.core.ui.VidLingoTheme
 import com.vidlingo.core.ui.pressScale
 import com.vidlingo.core.ui.WindowSize
 import com.vidlingo.core.ui.rememberWindowSize
+import com.vidlingo.core.ui.LocalIsDarkTheme
+import com.vidlingo.core.ui.soft.LocalSoftPalette
+import com.vidlingo.core.ui.soft.SoftAudioStage
+import com.vidlingo.core.ui.soft.SoftShapes
+import com.vidlingo.core.ui.soft.SoftTheme
+import com.vidlingo.core.ui.soft.SoftTypography
+import com.vidlingo.core.ui.soft.softColorScheme
+import com.vidlingo.core.ui.theme.SoftTactile
 import com.vidlingo.core.ui.theme.VidLingoColors
 import com.vidlingo.core.ui.theme.VidLingoShapes
 import com.vidlingo.feature.analysis.AnalysisCard
@@ -225,10 +233,13 @@ fun VideoPlayerScreen(
     val activity = context as? Activity
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var showScriptSheet by rememberSaveable { mutableStateOf(false) }
+    var showSubtitleGuideSheet by rememberSaveable { mutableStateOf(false) }
     var showAnalysisSheet by rememberSaveable { mutableStateOf(false) }
     var showClozeSheet by rememberSaveable { mutableStateOf(false) }
     var showModeSheet by rememberSaveable { mutableStateOf(false) }
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+    // v3.9：A-B 两段选点，第一次点记 A，第二次点用当前位置设 B。
+    var abAnchorMs by rememberSaveable { mutableStateOf<Long?>(null) }
     var showDictation by rememberSaveable { mutableStateOf(false) }
     var showUnmastered by rememberSaveable { mutableStateOf(false) }
     var masteredStarts by remember { mutableStateOf(setOf<Long>()) }
@@ -487,6 +498,16 @@ fun VideoPlayerScreen(
         hasCues = cues.isNotEmpty(),
         hasHardCues = hardCues.isNotEmpty(),
     )
+    // v3.9：每个视频首次进入且无字幕时自动弹一次；用户关掉后不再出现。
+    var subtitleGuideAutoChecked by rememberSaveable(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id, showSubtitleGuide, durationMs) {
+        if (!showSubtitleGuide || durationMs <= 0L || subtitleGuideAutoChecked) return@LaunchedEffect
+        subtitleGuideAutoChecked = true
+        if (!viewModel.subtitleGuideShown(item.id)) {
+            showSubtitleGuideSheet = true
+            viewModel.markSubtitleGuideShown(item.id)
+        }
+    }
     val subtitleGuide: @Composable (Modifier) -> Unit = { guideModifier ->
         SubtitleOnboarding(
             hasBbox = hardBbox != null,
@@ -677,7 +698,20 @@ fun VideoPlayerScreen(
     } else {
         com.vidlingo.core.ui.VideoFill.Crop
     }
-    val videoArea: @Composable (Modifier, Alignment, com.vidlingo.core.ui.VideoFill) -> Unit = { areaModifier, stageAlignment, fillMode ->
+    val audioOnly = AudioStagePolicy.isAudioOnly(item.displayName, videoSize.first, videoSize.second)
+    val videoArea: @Composable (Modifier, Alignment, com.vidlingo.core.ui.VideoFill) -> Unit = videoArea@{ areaModifier, stageAlignment, fillMode ->
+        if (audioOnly) {
+            SoftAudioStage(
+                label = AudioStagePolicy.label(item.displayName),
+                modifier = areaModifier.then(context.videoGestures(
+                    viewModel,
+                    ::toggleControls,
+                    ::updateGestureHint,
+                    enabled = !selectingHardCue,
+                )).sharedCover(item.id),
+            )
+            return@videoArea
+        }
         Box(areaModifier) {
         AdaptiveVideoContainer(
             videoWidth = videoSize.first,
@@ -1042,16 +1076,37 @@ fun VideoPlayerScreen(
         changeMode(modes[(modes.indexOf(listeningMode) + 1) % modes.size])
     }
 
+    // v3.9：真正的两段式 A-B 选点；文案与行为一致。
+    val handleAbPoint: () -> Unit = {
+        when (SoftPlayerPolicy.nextAbStep(abAnchorMs != null, loop != null)) {
+            SoftPlayerPolicy.AbStep.CLEAR -> {
+                viewModel.clearLoop()
+                abAnchorMs = null
+                showToast("已清除 A-B 区间")
+            }
+            SoftPlayerPolicy.AbStep.SET_A -> {
+                abAnchorMs = cue?.startMs ?: currentPositionMs
+                showToast("已设为 A 点，请在结尾再点一次设为 B 点")
+            }
+            SoftPlayerPolicy.AbStep.SET_B -> {
+                val anchor = abAnchorMs ?: currentPositionMs
+                val end = SoftPlayerPolicy.resolveB(anchor, cue?.endMs, currentPositionMs)
+                viewModel.setLoop(anchor, end)
+                abAnchorMs = null
+                showToast("A-B 区间已设置")
+            }
+        }
+    }
+
     val onMoreAction: (PlayerMoreAction, String?) -> Unit = { action, value ->
         when (action) {
             PlayerMoreAction.MODE -> showModeSheet = true
             PlayerMoreAction.SCRIPT -> showScriptSheet = true
             PlayerMoreAction.ANALYSIS -> {
-                // 离线也允许打开 BottomSheet，只是不发 LLM 请求；避免用户以为按钮失效。
-                if (isOnline) {
-                    val text = cue?.en?.takeIf { it.isNotBlank() } ?: cue?.zh.orEmpty()
-                    analysisViewModel.analyze(text)
-                }
+                // v3.9：离线也要触发 analyze()，让 repository 走 LocalFallback，
+                // AnalysisCard 显示 OfflineBasic 本地 CEFR 标注，而不是空 Idle。
+                val text = cue?.en?.takeIf { it.isNotBlank() } ?: cue?.zh.orEmpty()
+                analysisViewModel.analyze(text)
                 showAnalysisSheet = true
             }
             PlayerMoreAction.CLOZE -> showClozeSheet = true
@@ -1089,14 +1144,10 @@ fun VideoPlayerScreen(
                 viewModel.setSingleCueLoop(next)
                 showToast(if (next) "已开启单句循环" else "已关闭单句循环")
             }
-            PlayerMoreAction.SET_AB -> {
-                if (cue != null) {
-                    viewModel.setLoop(cue!!.startMs, cue!!.endMs)
-                    showToast("已设为 A 点：当前句")
-                } else showToast("暂无字幕，无法设置 A-B 区间")
-            }
+            PlayerMoreAction.SET_AB -> handleAbPoint()
             PlayerMoreAction.CLEAR_AB -> {
                 viewModel.clearLoop()
+                abAnchorMs = null
                 showToast("已清除 A-B 区间")
             }
             PlayerMoreAction.TOGGLE_AUTO_SCROLL -> {
@@ -1133,7 +1184,7 @@ fun VideoPlayerScreen(
 
     // 当前句常驻；所有复杂功能收进 ⋮ 与 BottomSheet，页面不再有平铺按钮行。
     val sentencePanel: @Composable () -> Unit = {
-        CurrentSentencePanel(
+        SoftCurrentSentencePanel(
             cue = cue,
             onGenerate = ::requestGenerateSubtitles,
             onReplay = { viewModel.replayCurrentCue() },
@@ -1280,17 +1331,7 @@ fun VideoPlayerScreen(
             viewModel.setSpeed(nextSpeed)
             showToast("播放倍速：${nextSpeed}x")
         }
-        val toggleAb = {
-            if (loop != null) {
-                viewModel.clearLoop()
-                showToast("已清除 A-B 区间")
-            } else if (cue != null) {
-                viewModel.setLoop(cue!!.startMs, cue!!.endMs)
-                showToast("已设为 A 点：当前句")
-            } else {
-                showToast("暂无字幕，无法设置 A-B 区间")
-            }
-        }
+        val toggleAb: () -> Unit = { handleAbPoint() }
         val topBarLayer: @Composable () -> Unit = {
             PlayerTopOverlay(
                 title = item.displayName,
@@ -1301,7 +1342,7 @@ fun VideoPlayerScreen(
             )
         }
         val deck: @Composable () -> Unit = {
-            PlayerControlDeck(
+            SoftPlayerControlDeck(
                 currentMs = currentPositionMs,
                 durationMs = durationMs,
                 isPlaying = isPlaying,
@@ -1379,8 +1420,6 @@ fun VideoPlayerScreen(
                 if (contentKind == ContentKind.SHORT_DRAMA) {
                     // v3.4 终极：Crop 填满画面，彻底消除大面积暗色无效留白。
                     // 竖屏屏：视频占满控制区以上全部空间并 Crop 铺满（横屏视频裁左右）。
-                    // 横屏/大屏：左右分栏——左侧视频填满高度并 Crop（竖屏视频裁上下），
-                    // 右侧放引导/字幕区，不再把画面锁成 40% 高缩在中间留两片暗地。
                     if (windowSize == WindowSize.COMPACT) {
                         Box(
                             Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -1389,43 +1428,18 @@ fun VideoPlayerScreen(
                             videoArea(Modifier.fillMaxSize(), Alignment.TopCenter, selectionFill)
                             if (overlayVisible) topBarLayer()
                         }
-                        if (showSubtitleGuide) subtitleGuide(Modifier.fillMaxWidth())
                     } else {
-                        Row(Modifier.weight(1f).fillMaxWidth()) {
-                            Box(
-                                Modifier.weight(1.9f).fillMaxHeight()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(com.vidlingo.core.ui.theme.VidLingoColors.VideoBackdrop),
-                            ) {
-                                videoArea(Modifier.fillMaxSize(), Alignment.Center, selectionFill)
-                                if (overlayVisible) topBarLayer()
-                            }
-                            Column(
-                                Modifier.weight(1f).fillMaxHeight()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                if (showSubtitleGuide) {
-                                    subtitleGuide(Modifier.fillMaxWidth())
-                                } else {
-                                    CueContextList(
-                                        cues = cues,
-                                        currentIndex = cueIndex,
-                                        onSeek = viewModel::seekToCue,
-                                        onEdit = ::openCueEditor,
-                                        onMerge = ::mergeCues,
-                                        onExport = ::exportSubtitles,
-                                        exportNotice = exportNotice,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        autoScroll = cueAutoScroll,
-                                    )
-                                }
-                            }
+                        // 宽屏短剧模式：字幕列表已由底部「字幕列表」按钮打开，不再常驻右侧栏。
+                        Box(
+                            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(com.vidlingo.core.ui.theme.VidLingoColors.VideoBackdrop),
+                        ) {
+                            videoArea(Modifier.fillMaxSize(), Alignment.Center, selectionFill)
+                            if (overlayVisible) topBarLayer()
                         }
                     }
                 } else {
                 // v3.1 P0：视频舞台高度只由尺寸/比例决定并锁定在顶部，字幕列表占满剩余空间独立滚动。
-                // 此前竖屏视频走 weight(1f) 与字幕列表的 weight(1f) 竞争，导致画面被挤压变形。
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val ratio = if (videoSize.first > 0 && videoSize.second > 0) {
                         videoSize.first.toFloat() / videoSize.second
@@ -1444,9 +1458,7 @@ fun VideoPlayerScreen(
                         if (overlayVisible) topBarLayer()
                     }
                 }
-                    // v3.1.1：快捷栏上下各 12dp 呼吸留白，独立浮于画面与字幕列表之间。
                     Spacer(Modifier.height(12.dp))
-                    // v3.5：快捷栏精简到 5 项；自动滚动/自动分段/编辑收进「更多 → 高级设置」。
                     PlayerQuickActionRow(
                         onFavorite = ::bookmarkCurrentCue,
                         onExplain = { onMoreAction(PlayerMoreAction.ANALYSIS, null) },
@@ -1454,8 +1466,18 @@ fun VideoPlayerScreen(
                         onSearch = { cueQuery = ""; showCueSearch = true },
                     )
                     Spacer(Modifier.height(12.dp))
-                    if (showSubtitleGuide) {
-                        subtitleGuide(Modifier.weight(1f))
+                    // 字幕来源统一走首次进入自动弹出的弹窗；无字幕时列表区只留占位，不重复常驻引导。
+                    if (cues.isEmpty()) {
+                        Box(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "暂无字幕，请先生成或导入",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
+                        }
                     } else {
                         CueContextList(
                             cues = cues,
@@ -1473,6 +1495,15 @@ fun VideoPlayerScreen(
                 }
                 deck()
             }
+        }
+    }
+
+    if (showSubtitleGuideSheet && showSubtitleGuide) {
+        ModalBottomSheet(
+            onDismissRequest = { showSubtitleGuideSheet = false },
+            containerColor = playerSheetSurface(),
+        ) {
+            subtitleGuide(Modifier.fillMaxWidth())
         }
     }
 
@@ -1581,6 +1612,7 @@ fun VideoPlayerScreen(
             hasHardCues = hardCues.isNotEmpty(),
             hardMaskVisible = hardMaskVisible,
             hasCueAlignment = cueAnchors.isNotEmpty(),
+            contentKind = contentKind,
             containerColor = playerSheetSurface(),
             onAction = { action, value -> onMoreAction(action, value) },
             onDismiss = { showToolsSheet = false },
@@ -1830,6 +1862,13 @@ fun VideoPlayerScreen(
         val dictationCue = cue ?: cues.firstOrNull()
         if (dictationCue != null) {
             Dialog(onDismissRequest = { showDictation = false }) {
+                SoftTheme(isDark = LocalIsDarkTheme.current) {
+                val softPalette = LocalSoftPalette.current
+                MaterialTheme(
+                    colorScheme = softColorScheme(softPalette, LocalIsDarkTheme.current),
+                    shapes = SoftShapes,
+                    typography = SoftTypography,
+                ) {
                 // v3.1 P1：限制面板最大高度，内部可滚动，底部按钮不再被屏幕裁掉。
                 Box(
                     Modifier.fillMaxWidth(0.94f).heightIn(max = 640.dp)
@@ -1864,6 +1903,8 @@ fun VideoPlayerScreen(
                         modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 8.dp),
                         fillWidth = true,
                     )
+                }
+                }
                 }
             }
         }
@@ -1907,91 +1948,6 @@ fun VideoPlayerScreen(
                 analysisViewModel.dismissWordLookup()
             },
         )
-    }
-}
-
-@Composable
-private fun PlayerControls(
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    currentPositionMs: Long,
-    durationMs: Long,
-    onFullscreenClick: () -> Unit,
-    onMoreAction: (PlayerMoreAction) -> Unit,
-    onSeekBy: (Long) -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onScrubStart: (Long) -> Unit,
-    onScrubEnd: (Long) -> Unit,
-    onTogglePlay: () -> Unit,
-) {
-    var moreExpanded by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-        // 控制条位于视频外的底部黑边，背景由外层渐变提供，不再贴“膏药”。
-        Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.22f),
-                    )
-                    Spacer(Modifier.weight(1f))
-                }
-                ShadowIconButton(Icons.Rounded.Fullscreen, stringResource(R.string.fullscreen)) { onFullscreenClick() }
-                Box {
-                    ShadowIconButton(Icons.Rounded.MoreVert, "更多") { moreExpanded = true }
-                    DropdownMenu(
-                        expanded = moreExpanded,
-                        onDismissRequest = { moreExpanded = false },
-                        containerColor = playerSheetSurface(),
-                    ) {
-                        listOf(
-                            "听力模式" to PlayerMoreAction.MODE,
-                            "字幕脚本" to PlayerMoreAction.SCRIPT,
-                            "句子分析" to PlayerMoreAction.ANALYSIS,
-                            "挖空练习" to PlayerMoreAction.CLOZE,
-                            "听写" to PlayerMoreAction.DICTATION,
-                            "未掌握词" to PlayerMoreAction.UNMASTERED,
-                            "导入外挂字幕" to PlayerMoreAction.IMPORT_SUBTITLE,
-                            "生成字幕（本机）" to PlayerMoreAction.GENERATE_SUBTITLE,
-                            "硬字幕拖框" to PlayerMoreAction.HARD_CUE,
-                            "识别硬字幕" to PlayerMoreAction.HARD_OCR,
-                            "收藏本句" to PlayerMoreAction.BOOKMARK,
-                            "重播本句" to PlayerMoreAction.REPLAY,
-                            "下一句" to PlayerMoreAction.NEXT_CUE,
-                            "字幕查找" to PlayerMoreAction.SEARCH_CUE,
-                            "切换播放形态" to PlayerMoreAction.SWITCH_KIND,
-                            "学习面板" to PlayerMoreAction.LEARNING_PANEL,
-                        ).forEach { (label, action) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = { moreExpanded = false; onMoreAction(action) },
-                            )
-                        }
-                    }
-                }
-            }
-            PlaybackScrubber(currentPositionMs, durationMs, onSeekTo, onScrubStart, onScrubEnd)
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ShadowIconButton(Icons.Rounded.Replay10, "后退 10 秒") { onSeekBy(-10_000) }
-                Spacer(Modifier.width(44.dp))
-                MainPlayButton(isPlaying, onTogglePlay)
-                Spacer(Modifier.width(44.dp))
-                ShadowIconButton(Icons.Rounded.Forward10, "前进 10 秒") { onSeekBy(10_000) }
-            }
-        }
     }
 }
 
@@ -2089,27 +2045,22 @@ private fun MiniIcon(
 /** v3.1.1：播放器内所有面板统一暖色底，避免 Material 白色 surface 在视频上刺眼。 */
 @Composable
 private fun playerSheetSurface(): Color =
-    if (MaterialTheme.colorScheme.background == VidLingoColors.BackgroundDark) {
-        VidLingoColors.SheetDark
-    } else {
-        VidLingoColors.SheetLight
-    }
+    if (LocalIsDarkTheme.current) SoftTactile.Dark.card else SoftTactile.Light.card
 
 @Composable
 private fun SheetOption(label: String, onClick: () -> Unit) {
-    // v3.1.1：去实心浅绿块——透明底 + 绿色描边/绿字，面板保持整块暖色。
-    val accent = MaterialTheme.colorScheme.primary
+    // v3.9：Soft Tactile 同色胶囊；选中态由色调区分，不再用 1px 描边。
+    val palette = LocalSoftPalette.current
     Box(
         Modifier
-            .clip(VidLingoShapes.Button)
-            .background(Color.Transparent)
-            .border(1.dp, accent, VidLingoShapes.Button)
+            .clip(SoftShapes.medium)
+            .background(palette.card)
             .clickable(onClick = onClick)
             .pressScale()
             .compactHit()
             .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        Text(label, fontSize = 11.sp, color = accent, maxLines = 2)
+        Text(label, fontSize = 11.sp, color = palette.growth, maxLines = 2)
     }
 }
 

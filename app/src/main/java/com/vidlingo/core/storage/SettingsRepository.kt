@@ -120,6 +120,24 @@ class SettingsRepository @Inject constructor(
         context.settingsDataStore.edit { it[PLAYER_GUIDE_SHOWN] = shown }
     }
 
+    /** v3.9：上次完成权限自检的 versionCode；新装/更新后为 0 或旧值。 */
+    val lastPermissionCheckVersion: Flow<Int> = context.settingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { it[PERMISSION_CHECK_VERSION] ?: 0 }
+
+    suspend fun markPermissionChecked(versionCode: Int) {
+        context.settingsDataStore.edit { it[PERMISSION_CHECK_VERSION] = versionCode }
+    }
+
+    /** v3.9：每个媒体仅在首次进入且无字幕时自动弹一次字幕来源选择。 */
+    fun subtitleGuideShown(mediaId: String): Flow<Boolean> = context.settingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { it[booleanPreferencesKey("$SUBTITLE_GUIDE_SHOWN_PREFIX$mediaId")] ?: false }
+
+    suspend fun markSubtitleGuideShown(mediaId: String) {
+        context.settingsDataStore.edit { it[booleanPreferencesKey("$SUBTITLE_GUIDE_SHOWN_PREFIX$mediaId")] = true }
+    }
+
     /** v1.8 字幕字号，默认中。 */
     val subtitleFontSize: Flow<SubtitleFontSize> = context.settingsDataStore.data
         .catch { emit(emptyPreferences()) }
@@ -286,6 +304,7 @@ class SettingsRepository @Inject constructor(
         const val LISTEN_MODE_PREFIX = "listen_mode_"
         const val HARD_SUBTITLE_BBOX_PREFIX = "hard_subtitle_bbox_"
         const val ASR_KEYTERMS_PREFIX = "asr_keyterms_"
+        const val SUBTITLE_GUIDE_SHOWN_PREFIX = "subtitle_guide_shown_"
         const val API_KEY = "llm_api_key"
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BASE_URL = stringPreferencesKey("llm_base_url")
@@ -293,6 +312,7 @@ class SettingsRepository @Inject constructor(
         val DESIRED_RETENTION = floatPreferencesKey("fsrs_desired_retention")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val PLAYER_GUIDE_SHOWN = booleanPreferencesKey("player_guide_shown")
+        val PERMISSION_CHECK_VERSION = intPreferencesKey("permission_check_version")
         val SUBTITLE_FONT_SIZE = stringPreferencesKey("subtitle_font_size")
         val SUBTITLE_MASK_ALPHA = floatPreferencesKey("subtitle_mask_alpha")
         val USER_CEFR = stringPreferencesKey("user_cefr_level")

@@ -20,6 +20,11 @@ import com.vidlingo.core.ui.theme.VidDarkColorScheme
 import com.vidlingo.core.ui.theme.VidLightColorScheme
 import com.vidlingo.core.ui.theme.VidShapes
 import com.vidlingo.core.ui.theme.VidTypography
+import com.vidlingo.core.ui.soft.LocalSoftPalette
+import com.vidlingo.core.ui.soft.SoftShapes
+import com.vidlingo.core.ui.soft.SoftTheme
+import com.vidlingo.core.ui.soft.SoftTypography
+import com.vidlingo.core.ui.soft.softColorScheme
 
 /** 供页面选择「晨雾微光」浅/深配色的局部开关。 */
 val LocalIsDarkTheme = compositionLocalOf { false }
@@ -42,18 +47,16 @@ fun VidLingoTheme(
         LocalIsDarkTheme provides darkTheme,
         LocalMinimumInteractiveComponentSize provides 0.dp,
     ) {
+        SoftTheme(isDark = darkTheme) {
+        val softPalette = LocalSoftPalette.current
         MaterialTheme(
-            colorScheme = if (darkTheme) VidDarkColorScheme else VidLightColorScheme,
-            typography = VidTypography,
-            shapes = VidShapes,
+            colorScheme = softColorScheme(softPalette, darkTheme),
+            typography = SoftTypography,
+            shapes = SoftShapes,
         ) {
-            // v3.5.3：全局按压反馈。暗色/毛玻璃底上的水波纹用高对比浅绿，
-            // 触觉走 LocalHapticsEnabled（设置页开关）；节点内 90ms 去抖避免与 pressScale 双震。
-            val rippleColor = if (darkTheme) {
-                Color(0xFFD8EFC4).copy(alpha = 0.34f)
-            } else {
-                Color(0xFF3E5A1E).copy(alpha = 0.22f)
-            }
+            // v3.9：全局按压反馈跟随 Soft 色板；触觉走 LocalHapticsEnabled，
+            // 节点内 90ms 去抖避免与 pressScale 双震。
+            val rippleColor = softPalette.growth.copy(alpha = if (darkTheme) 0.34f else 0.22f)
             val haptics = LocalHapticFeedback.current
             val feedback = remember(rippleColor, haptics) {
                 FeedbackIndication(ripple(color = rippleColor), haptics)
@@ -63,6 +66,7 @@ fun VidLingoTheme(
                 LocalRippleConfiguration provides RippleConfiguration(color = rippleColor),
                 content = content,
             )
+        }
         }
     }
 }

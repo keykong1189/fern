@@ -102,7 +102,7 @@ fun PlayerFirstRunGuide(
 /** 引导层用的次级说明文案（浅色/深色都可读）。 */
 @Composable
 internal fun guideHintColor(): Color =
-    if (MaterialTheme.colorScheme.background == com.vidlingo.core.ui.theme.VidLingoColors.BackgroundDark) {
+    if (com.vidlingo.core.ui.LocalIsDarkTheme.current) {
         Color(0xFFB8C4BC)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant

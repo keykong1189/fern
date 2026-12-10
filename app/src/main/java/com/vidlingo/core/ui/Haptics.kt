@@ -10,6 +10,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import com.vidlingo.core.ui.soft.SoftMotion
 
 /** 设置页「触觉反馈」开关（默认开）：由 VidLingoApp 从 DataStore 注入。 */
 val LocalHapticsEnabled = compositionLocalOf { true }
@@ -33,7 +34,7 @@ internal object HapticPulse {
     fun perform(haptics: HapticFeedback) {
         if (!enabled) return
         val now = System.nanoTime()
-        if (now - lastNanos < 90_000_000L) return
+        if (now - lastNanos < SoftMotion.HapticDebounceMs * 1_000_000L) return
         lastNanos = now
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }

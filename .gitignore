@@ -22,6 +22,7 @@ secrets.properties
 .cxx/
 .analysis/
 .workbuddy/
+.tmp-emulator/
 
 # 构建产物与二进制模型
 build/
